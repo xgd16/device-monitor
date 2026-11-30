@@ -6,6 +6,8 @@
 //! - `POST /api/network/wifi/connect` — 连接 WiFi（密码留空时优先用已保存配置）
 //! - `GET /api/network/bluetooth` — 蓝牙适配器信息
 //! - `POST /api/network/bluetooth` — 蓝牙开关（`{ "enabled": true|false }`）
+//! - `GET /api/network/gps` — GPS 开关与定位状态（perseus-gps + gpsd TPV）
+//! - `POST /api/network/gps` — GPS 开关（`{ "enabled": true|false }`）
 
 use super::{error, success};
 use crate::collector;
@@ -78,5 +80,33 @@ pub async fn bluetooth_power(Json(p): Json<BluetoothPowerParams>) -> Json<Value>
         Ok(Ok(())) => success(serde_json::json!({ "enabled": enabled })),
         Ok(Err(e)) => error(&e),
         Err(e) => error(&format!("蓝牙切换任务异常: {e}")),
+    }
+}
+
+/// `GET /api/network/gps` — GPS 开关与定位状态。
+///
+/// 开启时顺带读 gpsd 最近一条 TPV（`gpspipe -w -n 4`，亚秒级）；关闭时只查服务状态。
+/// gpspipe 是阻塞调用，放 blocking 线程，避免占住 tokio 工作线程。
+pub async fn gps_info() -> Json<Value> {
+    match tokio::task::spawn_blocking(collector::network::get_gps_info).await {
+        Ok(info) => success(info),
+        Err(e) => error(&format!("GPS 状态任务异常: {e}")),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct GpsPowerParams {
+    pub enabled: bool,
+}
+
+/// `POST /api/network/gps` — 开关 GPS 栈（`perseus-gps on|off`）。
+///
+/// 启动要按序拉起 lhd → glgps → gpsd（约 2s），面板侧 HTTP 超时按 25s 设置。
+pub async fn gps_power(Json(p): Json<GpsPowerParams>) -> Json<Value> {
+    let enabled = p.enabled;
+    match tokio::task::spawn_blocking(move || collector::network::set_gps_enabled(enabled)).await {
+        Ok(Ok(())) => success(serde_json::json!({ "enabled": enabled })),
+        Ok(Err(e)) => error(&e),
+        Err(e) => error(&format!("GPS 切换任务异常: {e}")),
     }
 }

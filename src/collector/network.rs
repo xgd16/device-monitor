@@ -4,7 +4,7 @@
 //! - WiFi：通过 `iw dev wlan0 link` 解析连接信息
 //! - 蓝牙：bluetoothctl（BlueZ）读取适配器开关与设备列表，不可用时退回 hciconfig/sysfs
 
-use super::{BluetoothDevice, BluetoothInfo, NetworkInterface, WifiInfo, WifiNetwork};
+use super::{BluetoothDevice, BluetoothInfo, GpsInfo, NetworkInterface, WifiInfo, WifiNetwork};
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
@@ -524,6 +524,94 @@ fn freq_to_channel_band(freq_mhz: u64) -> (u32, String) {
     }
 }
 
+// ── GNSS / GPS（perseus-gps 栈：lhd → glgps → gpsd）───────────────
+
+fn perseus_gps_cmd() -> String {
+    command_path(&["/usr/local/bin/perseus-gps", "/usr/local/sbin/perseus-gps", "perseus-gps"])
+}
+
+fn gpspipe_cmd() -> String {
+    command_path(&["/usr/bin/gpspipe", "/usr/local/bin/gpspipe", "gpspipe"])
+}
+
+/// systemd 单元是否处于 active（不存在的单元 `is-active` 非零，按未运行处理）。
+fn unit_active(unit: &str) -> bool {
+    std::process::Command::new("systemctl")
+        .args(["is-active", "--quiet", unit])
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}
+
+/// 读取 gpsd 最近一条 TPV：`gpspipe -w -n 4` 连上后先发 VERSION/DEVICES/WATCH，
+/// 随后就是当前 TPV，正常亚秒级退出；gpsd 不在时由 timeout 兜住，不阻塞 API。
+fn read_gps_tpv() -> Option<serde_json::Value> {
+    let gpspipe = gpspipe_cmd();
+    let timeout = command_path(&["/usr/bin/timeout", "/bin/timeout", "timeout"]);
+    let out = if timeout.is_empty() {
+        std::process::Command::new(&gpspipe).args(["-w", "-n", "4"]).output().ok()?
+    } else {
+        std::process::Command::new(&timeout).arg("4").arg(&gpspipe).args(["-w", "-n", "4"]).output().ok()?
+    };
+    // timeout 杀进程时退出码非零，但已读到的行仍然有效：只解析 stdout
+    last_tpv(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// 从 gpspipe 的多行 JSON 里取最后一条 TPV（定位状态最新的一条）。
+fn last_tpv(text: &str) -> Option<serde_json::Value> {
+    text.lines().rev().find_map(|line| {
+        let v: serde_json::Value = serde_json::from_str(line).ok()?;
+        (v.get("class").and_then(|c| c.as_str()) == Some("TPV")).then_some(v)
+    })
+}
+
+/// 采集 GPS 开关与定位状态。
+///
+/// `enabled` 只看 `perseus-gps.service`（芯片供电 + 定位引擎）；关闭时不再连 gpsd，
+/// 避免每次轮询都等 gpspipe 超时。
+pub fn get_gps_info() -> GpsInfo {
+    let enabled = unit_active("perseus-gps");
+    let gpsd = unit_active("gpsd") || unit_active("gpsd.socket");
+    let mut info = GpsInfo { enabled, gpsd, ..GpsInfo::default() };
+    if !enabled || !gpsd {
+        return info;
+    }
+    let Some(tpv) = read_gps_tpv() else { return info };
+    let num = |k: &str| tpv.get(k).and_then(|v| v.as_f64()).unwrap_or(0.0);
+    info.mode = tpv.get("mode").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
+    info.lat = num("lat");
+    info.lon = num("lon");
+    info.alt = num("alt");
+    info.epx = num("epx");
+    info.epy = num("epy");
+    info.speed = num("speed");
+    info
+}
+
+/// 开关 GPS 栈。设备上的标准入口是 `perseus-gps on|off`（脚本内部负责 lhd/glgps/gpsd
+/// 的启动顺序与时间注入）；关闭时顺带 disable 开机自启——设置页开关的语义是「重启后
+/// 仍保持关闭」，也避免 GNSS 芯片常开多耗约 40mA。脚本缺失时退回直接操作 systemd。
+pub fn set_gps_enabled(enabled: bool) -> Result<(), String> {
+    let cli = perseus_gps_cmd();
+    if enabled {
+        let _ = run_command("systemctl", &["enable", "perseus-gps"], 10);
+        if Path::new(&cli).exists() {
+            run_command(&cli, &["on"], 20).map_err(|e| format!("启动 GPS 失败: {e}"))?;
+        } else {
+            run_command("systemctl", &["start", "perseus-gps"], 20).map_err(|e| format!("启动 GPS 失败: {e}"))?;
+            let _ = run_command("systemctl", &["start", "gpsd.socket"], 10);
+        }
+    } else {
+        if Path::new(&cli).exists() {
+            run_command(&cli, &["off"], 20).map_err(|e| format!("关闭 GPS 失败: {e}"))?;
+        } else {
+            run_command("systemctl", &["stop", "perseus-gps"], 20).map_err(|e| format!("关闭 GPS 失败: {e}"))?;
+        }
+        let _ = run_command("systemctl", &["disable", "perseus-gps"], 10);
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -571,5 +659,16 @@ mod tests {
         assert!(out[0].in_use);
         assert_eq!(out[1].ssid, "XM_MX");
         assert_eq!(out[1].signal, 70);
+    }
+
+    #[test]
+    fn last_tpv_picks_newest_fix() {
+        let text = "{\"class\":\"VERSION\"}\n\
+                    {\"class\":\"TPV\",\"mode\":1}\n\
+                    {\"class\":\"TPV\",\"mode\":3,\"lat\":34.3432,\"lon\":108.9643}\n";
+        let tpv = last_tpv(text).unwrap();
+        assert_eq!(tpv["mode"], 3);
+        assert_eq!(tpv["lat"], 34.3432);
+        assert!(last_tpv("{\"class\":\"VERSION\"}\n").is_none());
     }
 }

@@ -17,7 +17,7 @@
 | **磁盘** | 分区容量、inode、I/O 统计、设备类型 |
 | **温度** | 遍历 `/sys/class/thermal` 全部传感器 |
 | **电池** | 电量、充放电状态、电压/电流/功率/温度、预估剩余时间；学习实际充电上限并给出健康度 |
-| **网络** | 网卡状态、IP、累计流量；WiFi / 蓝牙详情 |
+| **网络** | 网卡状态、IP、累计流量；WiFi / 蓝牙详情；GPS 开关与定位状态 |
 | **代理** | mihomo / Clash Meta 状态：控制器、版本、模式、TUN、当前节点与链路、连接数、累计流量、订阅更新时间 |
 | **AI 网关** | XTokenHub 服务状态（`systemctl is-active xtokenhub`） |
 | **进程** | 进程列表、详情查看、发送信号终止进程 |
@@ -76,7 +76,7 @@ Web 端新增 **NFC** 页（顶栏导航），调用设备上的 NFC 控制器�
 
 ### 物理屏与按键
 
-- **GPU 物理屏仪表**（唯一显示）：`panel/` crate（Slint 1.18 + femtovg，直驱 KMS/GLES），四页卡片布局（系统监控 / Token 用量 / 时钟 / 设置；设置页含显示方向 / 屏幕反转 / 外观主题 / 屏幕亮度滑块 / 系统与电源），触摸操作（切页 / 滑动 / 底栏主题）。设置页的 **重启 / 关机** 按钮均会先弹二次确认层，确认后经 `POST /api/system/power` 交给 systemd。由 `device-monitor-launcher.sh` 拉起，与 API 服务组合为 `device-monitor.service`；面板异常退出自动重拉。
+- **GPU 物理屏仪表**（唯一显示）：`panel/` crate（Slint 1.18 + femtovg，直驱 KMS/GLES），四页卡片布局（系统监控 / Token 用量 / 时钟 / 设置；设置页含显示方向 / 屏幕反转 / 外观主题 / 屏幕亮度滑块 / WiFi 管理 / 蓝牙开关 / GPS 开关 / 系统与电源），触摸操作（切页 / 滑动 / 底栏主题）。设置页的 **重启 / 关机** 按钮均会先弹二次确认层，确认后经 `POST /api/system/power` 交给 systemd。由 `device-monitor-launcher.sh` 拉起，与 API 服务组合为 `device-monitor.service`；面板异常退出自动重拉。
 - **按键**：电源键单击 = 屏幕熄灭/点亮（熄屏时面板暂停渲染、触摸屏经 `EVIOCGRAB` 独占停用，采集与 WS 继续；熄屏 3 秒后自动进入 suspend），双击 = 切换白光/黄光手电筒；音量上双击 = 翻转屏幕横向朝向（落盘 `rotation.txt`，面板重启后生效）
 - 旧 DRM/KMS 直绘（`--screen`）与 kmscon/ASCII 字符 TUI（`--tui`）渲染器及其回退链已于 2026-09-27 移除
 
@@ -283,6 +283,7 @@ pnpm dev
 | 屏幕亮度滑块 | 下限 2%（防止拖到全黑后触摸找不回），经 `POST /api/hardware/brightness` 写背光节点；滑块拖动期间的密集回调由面板侧工作线程按 50ms 归并后下发，成功后落盘 `panel-brightness.txt`，下次启动补下发 |
 | WiFi 管理 | 打开全屏 WiFi 操作页：扫描周边网络（SSID / 加密方式 / 频段 / 信号）、点选网络、自绘键盘输入密码后连接。**只有页面打开时**才调用 `GET /api/network/wifi/scan` 触发一次射频扫描（约 3 秒），关闭页面立即作废在途结果；页面内仅「重新扫描」会再次触发。连接成功后刷新当前连接并只更新列表标记，不再额外扫描 |
 | 蓝牙开关 | 「系统 · 网络 · 电源」卡上的蓝牙按钮显示当前状态（已开启 / 已关闭），点击切换。工作线程 `POST /api/network/bluetooth`，期间按钮显示「切换中…」防重复提交；失败时错误显示在卡片脚注。优先 BlueZ `bluetoothctl power`，BlueZ 未接管 hci0 时退回 `hciconfig hci0 down/up` + `rfkill` 软锁 |
+| GPS 开关 | 「系统 · 网络 · 电源」卡的 GPS 按钮显示开关与定位状态（搜星中 / 2D 定位 / 3D 定位），点击切换。工作线程 `POST /api/network/gps`，服务端执行 `perseus-gps on\|off`（lhd → glgps → gpsd 整套栈）；关闭时同时 `systemctl disable perseus-gps`，重启后仍保持关闭。状态由 `GET /api/network/gps` 回填（gpsd TPV mode），失败错误显示在卡片脚注 |
 | 重启 / 关机 | 点击只打开确认层，确认后 `POST /api/system/power`（`{ "action": "reboot" \| "poweroff" }`）。服务端延迟 1.5 秒再执行 `systemctl --no-block`，让面板先显示「正在重启/关机…」；失败时确认层保留并显示错误，可重试 |
 
 熄屏语义：电源键 / `POST /api/hardware/screen` 只写背光 `bl_power`（4=灭）。熄屏时服务端对触摸屏 `stmfts` 的 evdev 节点做 `EVIOCGRAB` 独占：事件只进服务端 fd 并被丢弃，libinput 收不到，黑屏下的触摸不会再被面板消费（改亮度 / 主题 / 方向）；亮屏释放 grab 即恢复。**不走 input `inhibited`**：那会让驱动 close/open 并反复切 FTS5 scan mode（0x00/0xff），这台机器的触摸 IC 在多次切换后会整块失效（2026-11-01 实测，只能硬复位恢复）。服务端每 2s 巡检 `bl_power`，外部直接改背光状态也会同步。
@@ -463,6 +464,8 @@ journalctl -u device-monitor -f      # 面板日志见 panel.log，服务日志�
 | POST | `/api/network/wifi/connect` | 连接 WiFi，`body: { "ssid": "...", "password": "..." }`；密码留空时优先激活同 SSID 的已保存配置，开放网络可省略密码。最长等待 45 秒（DHCP），失败返回 nmcli 错误文本 |
 | GET | `/api/network/bluetooth` | 蓝牙适配器信息 |
 | POST | `/api/network/bluetooth` | 开关蓝牙，`body: { "enabled": true }`。优先 BlueZ `bluetoothctl power on/off`；BlueZ 未接管适配器时退回 `hciconfig hci0 up/down` + `rfkill unblock/block bluetooth`（关闭后重启仍保持软锁） |
+| GET | `/api/network/gps` | GPS 开关与定位状态：`enabled`（`perseus-gps.service`）、`gpsd`、`mode`（TPV：0 未知 / 1 无定位 / 2 2D / 3 3D）与 `lat` / `lon` / `alt` / `epx` / `epy` / `speed` |
+| POST | `/api/network/gps` | 开关 GPS，`body: { "enabled": true }`。执行 `perseus-gps on/off`（lhd → glgps → gpsd）；关闭时同时 `systemctl disable perseus-gps`（重启后保持关闭） |
 | GET | `/api/history/metrics` | 历史指标时间序列。查询参数 `range=1h\|6h\|24h\|7d`（默认 1h）、`max_points`（默认 500，会被夹到 50–2000）。返回 `timestamps` 与 `cpu_usage`、`memory_percent`、`memory_used_mb`、`load_1/5/15`、`battery_capacity`、`battery_power_w`、`thermal_max`、`process_count`、`network_rx_kbps`、`network_tx_kbps` 等序列，以及 `count`、`range`、`from`、`to` |
 
 ### 进程管理

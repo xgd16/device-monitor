@@ -365,7 +365,7 @@ export component PageSettings inherits Rectangle {
     ActionBtn {
         x: 572px;
         y: 288px;
-        width: 135px;
+        width: 110px;
         height: 64px;
         label: "WiFi";
         sub: Sys.wifi-ok ? Sys.wifi-ssid : "未连接";
@@ -375,9 +375,9 @@ export component PageSettings inherits Rectangle {
         }
     }
     ActionBtn {
-        x: 717px;
+        x: 687px;
         y: 288px;
-        width: 135px;
+        width: 110px;
         height: 64px;
         label: "蓝牙";
         sub: Sys.bt-busy ? "切换中…" : (Sys.bt-on ? "已开启" : "已关闭");
@@ -388,9 +388,22 @@ export component PageSettings inherits Rectangle {
         }
     }
     ActionBtn {
-        x: 862px;
+        x: 802px;
         y: 288px;
-        width: 135px;
+        width: 110px;
+        height: 64px;
+        label: "GPS";
+        sub: Sys.gps-busy ? "切换中…" : (Sys.gps-on ? (Sys.gps-fix == "" ? "已开启" : Sys.gps-fix) : "已关闭");
+        tint: Sys.gps-on ? Theme.emphasis : Theme.muted;
+        enabled: !Sys.gps-busy;
+        pick => {
+            Ui.set-gps(!Sys.gps-on);
+        }
+    }
+    ActionBtn {
+        x: 917px;
+        y: 288px;
+        width: 110px;
         height: 64px;
         label: "重启";
         sub: "reboot";
@@ -402,9 +415,9 @@ export component PageSettings inherits Rectangle {
         }
     }
     ActionBtn {
-        x: 1007px;
+        x: 1032px;
         y: 288px;
-        width: 135px;
+        width: 110px;
         height: 64px;
         label: "关机";
         sub: "poweroff";
@@ -420,9 +433,9 @@ export component PageSettings inherits Rectangle {
         y: 358px;
         width: 570px;
         height: 14px;
-        text: Sys.bt-error != "" ? Sys.bt-error : "重启 / 关机需二次确认；操作会中断采集与面板显示";
+        text: Sys.gps-error != "" ? Sys.gps-error : (Sys.bt-error != "" ? Sys.bt-error : "重启 / 关机需二次确认；操作会中断采集与面板显示");
         font-size: 8.5px;
-        color: Sys.bt-error != "" ? Theme.error : Theme.muted;
+        color: (Sys.gps-error != "" || Sys.bt-error != "") ? Theme.error : Theme.muted;
         font-family: Theme.font-body;
         overflow: elide;
         vertical-alignment: TextVerticalAlignment.center;
@@ -432,7 +445,7 @@ export component PageSettings inherits Rectangle {
         y: 372px;
         width: 570px;
         height: 12px;
-        text: "配置 panel-orientation / panel-flip / panel-theme / panel-brightness.txt";
+        text: "配置 panel-orientation / panel-flip / panel-theme / panel-brightness.txt · GPS 由 perseus-gps 托管";
         font-size: 8px;
         color: Theme.muted;
         font-family: Theme.font-body;
@@ -712,7 +725,7 @@ export component PageSettingsP inherits Rectangle {
     ActionBtn {
         x: 0px;
         y: 828px;
-        width: 121px;
+        width: 98px;
         height: 64px;
         label: "WiFi";
         sub: Sys.wifi-ok ? Sys.wifi-ssid : "未连接";
@@ -722,9 +735,9 @@ export component PageSettingsP inherits Rectangle {
         }
     }
     ActionBtn {
-        x: 129px;
+        x: 102px;
         y: 828px;
-        width: 121px;
+        width: 98px;
         height: 64px;
         label: "蓝牙";
         sub: Sys.bt-busy ? "切换中…" : (Sys.bt-on ? "已开启" : "已关闭");
@@ -735,9 +748,22 @@ export component PageSettingsP inherits Rectangle {
         }
     }
     ActionBtn {
-        x: 258px;
+        x: 204px;
         y: 828px;
-        width: 121px;
+        width: 98px;
+        height: 64px;
+        label: "GPS";
+        sub: Sys.gps-busy ? "切换中…" : (Sys.gps-on ? (Sys.gps-fix == "" ? "已开启" : Sys.gps-fix) : "已关闭");
+        tint: Sys.gps-on ? Theme.emphasis : Theme.muted;
+        enabled: !Sys.gps-busy;
+        pick => {
+            Ui.set-gps(!Sys.gps-on);
+        }
+    }
+    ActionBtn {
+        x: 306px;
+        y: 828px;
+        width: 98px;
         height: 64px;
         label: "重启";
         sub: "reboot";
@@ -749,9 +775,9 @@ export component PageSettingsP inherits Rectangle {
         }
     }
     ActionBtn {
-        x: 387px;
+        x: 408px;
         y: 828px;
-        width: 121px;
+        width: 98px;
         height: 64px;
         label: "关机";
         sub: "poweroff";
@@ -766,9 +792,9 @@ export component PageSettingsP inherits Rectangle {
         x: 0px;
         y: 904px;
         width: 508px;
-        text: Sys.bt-error != "" ? Sys.bt-error : "重启 / 关机需二次确认；操作会中断采集与面板显示";
+        text: Sys.gps-error != "" ? Sys.gps-error : (Sys.bt-error != "" ? Sys.bt-error : "重启 / 关机需二次确认；操作会中断采集与面板显示");
         font-size: 8.5px;
-        color: Sys.bt-error != "" ? Theme.error : Theme.muted;
+        color: (Sys.gps-error != "" || Sys.bt-error != "") ? Theme.error : Theme.muted;
         font-family: Theme.font-body;
         overflow: elide;
     }
@@ -776,7 +802,7 @@ export component PageSettingsP inherits Rectangle {
         x: 0px;
         y: 920px;
         width: 508px;
-        text: "配置 panel-orientation / panel-flip / panel-theme / panel-brightness.txt";
+        text: "配置 panel-orientation / panel-flip / panel-theme / panel-brightness.txt · GPS 由 perseus-gps 托管";
         font-size: 8px;
         color: Theme.muted;
         font-family: Theme.font-body;

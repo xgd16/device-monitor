@@ -232,6 +232,28 @@ pub struct BluetoothDevice {
     pub connected: bool,
 }
 
+/// GNSS / GPS 状态（perseus-gps 栈 + gpsd TPV）。
+///
+/// `enabled` 是 `perseus-gps.service` 是否在跑（芯片供电与定位引擎），
+/// 其余定位字段来自 gpsd 最近一条 TPV；未开启或没有设备时保持默认值。
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct GpsInfo {
+    pub enabled: bool,
+    /// gpsd 服务（含 socket activation）是否在跑
+    pub gpsd: bool,
+    /// TPV mode：0=未知 1=无定位 2=2D 3=3D
+    pub mode: i32,
+    pub lat: f64,
+    pub lon: f64,
+    pub alt: f64,
+    /// 经度方向误差（米）
+    pub epx: f64,
+    /// 纬度方向误差（米）
+    pub epy: f64,
+    /// 地面速度（m/s）
+    pub speed: f64,
+}
+
 /// 采集完整系统概览，聚合各子模块采集结果。
 pub fn collect_system_overview() -> SystemOverview {
     SystemOverview {

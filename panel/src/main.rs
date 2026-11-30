@@ -439,6 +439,60 @@ fn main() {
         });
     }
 
+    // 设置页 GPS 开关：与蓝牙同款交互——工作线程下发，按钮切「切换中…」防重复提交；
+    // 成功后重新拉一次 /network/gps 回填真实状态，失败把错误显示在卡片脚注。
+    {
+        let w = weak.clone();
+        app.global::<Ui>().on_set_gps(move |enabled: bool| {
+            let Some(ui) = w.upgrade() else { return };
+            {
+                let sys = ui.global::<Sys>();
+                if sys.get_gps_busy() {
+                    return;
+                }
+                sys.set_gps_busy(true);
+                sys.set_gps_error("".into());
+            }
+            let w = w.clone();
+            std::thread::spawn(move || {
+                if demo {
+                    // 演示：API 不存在，本地翻转供预览
+                    std::thread::sleep(Duration::from_millis(350));
+                    w.upgrade_in_event_loop(move |ui| {
+                        let sys = ui.global::<Sys>();
+                        sys.set_gps_on(enabled);
+                        sys.set_gps_busy(false);
+                        sys.set_gps_fix(if enabled { "搜星中" } else { "" }.into());
+                    })
+                    .ok();
+                    return;
+                }
+                match post_gps(enabled) {
+                    Ok(()) => {
+                        if let Ok(v) = fetch_json(&format!("{BASE}/network/gps")) {
+                            apply_gps(&w, &v);
+                        }
+                        w.upgrade_in_event_loop(move |ui| {
+                            let sys = ui.global::<Sys>();
+                            sys.set_gps_on(enabled);
+                            sys.set_gps_busy(false);
+                        })
+                        .ok();
+                    }
+                    Err(e) => {
+                        tracing_or_log(&format!("GPS 切换失败：{e}"));
+                        w.upgrade_in_event_loop(move |ui| {
+                            let sys = ui.global::<Sys>();
+                            sys.set_gps_busy(false);
+                            sys.set_gps_error(e.into());
+                        })
+                        .ok();
+                    }
+                }
+            });
+        });
+    }
+
     // 设置页电源按钮：确认层点「确认」后才走到这里。
     // HTTP 放到工作线程，避免请求超时把 UI 卡住；失败时保留确认层并显示错误。
     {
@@ -569,6 +623,26 @@ fn post_bluetooth(enabled: bool) -> Result<(), String> {
     let body = format!("{{\"enabled\":{enabled}}}");
     let resp = ureq::post(&url)
         .timeout(Duration::from_secs(15))
+        .set("Content-Type", "application/json")
+        .send_string(&body)
+        .map_err(|e| format!("{url}: {e}"))?;
+    let text = resp.into_string().map_err(|e| format!("读取 {url}: {e}"))?;
+    let v: Value = serde_json::from_str(&text).map_err(|e| format!("解析 {url}: {e}"))?;
+    if v.get("code").and_then(|c| c.as_i64()).unwrap_or(-1) != 0 {
+        let msg = v.get("error").and_then(|e| e.as_str()).unwrap_or(&text);
+        return Err(msg.to_string());
+    }
+    Ok(())
+}
+
+/// 下发 GPS 开关：POST /api/network/gps。
+/// 服务端执行 `perseus-gps on|off`（lhd → glgps → gpsd 整套栈），启动约 2s，
+/// 超时给到 25s；关闭时服务端顺带取消开机自启。
+fn post_gps(enabled: bool) -> Result<(), String> {
+    let url = format!("{BASE}/network/gps");
+    let body = format!("{{\"enabled\":{enabled}}}");
+    let resp = ureq::post(&url)
+        .timeout(Duration::from_secs(25))
         .set("Content-Type", "application/json")
         .send_string(&body)
         .map_err(|e| format!("{url}: {e}"))?;
@@ -1456,6 +1530,9 @@ fn spawn_system_poller(w: Weak<App>) {
                     if let Ok(v) = fetch_json(&format!("{BASE}/network/bluetooth")) {
                         apply_bluetooth(&w, &v);
                     }
+                    if let Ok(v) = fetch_json(&format!("{BASE}/network/gps")) {
+                        apply_gps(&w, &v);
+                    }
                 }
                 if it.is_multiple_of(15) {
                     apply_services(&w);
@@ -1830,6 +1907,24 @@ fn apply_bluetooth(w: &Weak<App>, v: &Value) {
         let sys = ui.global::<Sys>();
         sys.set_bt(text.into());
         sys.set_bt_on(powered);
+    })
+    .ok();
+}
+
+/// GPS 状态回填：开关来自 `perseus-gps.service`，定位文案来自 gpsd TPV mode。
+/// 关闭时清空 gps-fix，按钮显示「已关闭」而不是残留的「3D 定位」。
+fn apply_gps(w: &Weak<App>, v: &Value) {
+    let on = jb(v, "enabled");
+    let fix = match ji(v, "mode") {
+        2 => "2D 定位",
+        3 => "3D 定位",
+        1 => "搜星中",
+        _ => "",
+    };
+    w.upgrade_in_event_loop(move |ui| {
+        let sys = ui.global::<Sys>();
+        sys.set_gps_on(on);
+        sys.set_gps_fix(if on { fix } else { "" }.into());
     })
     .ok();
 }
@@ -2336,6 +2431,11 @@ fn spawn_demo(w: Weak<App>) {
                     &json!({"powered": true, "devices": [
                         {"address": "AA:BB:CC:DD:EE:FF", "name": "小米手环", "paired": true, "connected": true},
                     ]}),
+                );
+                apply_gps(
+                    &w,
+                    &json!({"enabled": true, "gpsd": true, "mode": 3,
+                            "lat": 34.3432, "lon": 108.9643, "alt": 424.0}),
                 );
                 apply_process(
                     &w,

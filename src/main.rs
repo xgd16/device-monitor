@@ -209,6 +209,7 @@ async fn main() {
             "/network/bluetooth",
             get(api::network::bluetooth_info).post(api::network::bluetooth_power),
         )
+        .route("/network/gps", get(api::network::gps_info).post(api::network::gps_power))
         .route("/process", get(api::process::process_list))
         .route("/process/{pid}", get(api::process::process_detail))
         .route("/process/{pid}/kill", post(api::process::process_kill))
