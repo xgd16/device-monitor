@@ -4,10 +4,14 @@
 //! 并根据设计容量与当前电流估算剩余/充满时间。
 
 use super::BatteryInfo;
+use super::charge::{self, ChargeSource};
 use std::fs;
 use std::path::Path;
 
 const BATTERY_SUPPLY: &str = "qcom-battery";
+/// 无线充电（IDT P922x）节点目录名。已在 `charge` 模块里单独采样，
+/// 这里只用来把它从通用扫描里排除，避免 `type` 标成 Mains 时被当成 USB。
+const WIRELESS_SUPPLY: &str = "idt";
 /// 判定为充电的最小电流（μA）
 const CHARGE_CURRENT_UA: f64 = 100_000.0;
 /// 判定为放电的最小电流（μA，负值）
@@ -43,16 +47,23 @@ fn read_power_supply_f64(field: &str) -> f64 {
     read_power_supply(field).parse::<f64>().unwrap_or(0.0)
 }
 
-/// 检测 USB / AC / 无线充电器是否在线。
-fn is_external_power_online() -> bool {
+/// 扫描 power_supply，返回（USB 在线, 无线在线）。
+///
+/// 不能用 `qcom-battery/status` 判断：本机实测它插着充电器也报 Discharging。
+/// 也不能只看 `pmi8998-charger/online`：那只代表 USB 输入，无线充电时是 0。
+/// 无线走 `idt` 节点的 `present`/`online`（由 `charge` 模块 1s 轮询防抖）。
+fn external_power_sources() -> (bool, bool) {
+    let mut usb = false;
+    let mut wireless = charge::wireless().charging;
+
     let dir = Path::new("/sys/class/power_supply");
     let Ok(entries) = fs::read_dir(dir) else {
-        return false;
+        return (usb, wireless);
     };
 
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        if name == BATTERY_SUPPLY || name == "battery" {
+        if name == BATTERY_SUPPLY || name == "battery" || name == WIRELESS_SUPPLY {
             continue;
         }
 
@@ -60,13 +71,17 @@ fn is_external_power_online() -> bool {
         if !matches!(supply_type.as_str(), "USB" | "Mains" | "Wireless") {
             continue;
         }
+        if read_supply(&name, "online") != "1" {
+            continue;
+        }
 
-        if read_supply(&name, "online") == "1" {
-            return true;
+        match supply_type.as_str() {
+            "Wireless" => wireless = true,
+            _ => usb = true,
         }
     }
 
-    false
+    (usb, wireless)
 }
 
 /// 结合 sysfs status、电流方向与外部电源，修正充电状态。
@@ -80,8 +95,9 @@ fn is_external_power_online() -> bool {
 ///   3. 容量学习把充电电流当放电积分 → 学出来的容量偏大。
 ///
 /// 判「充电」时额外要求外部电源在线：没有电源却读到正电流只可能是传感器毛刺。
-fn normalize_status(raw_status: &str, current_ua: f64, usb_online: bool) -> String {
-    if usb_online && current_ua > CHARGE_CURRENT_UA {
+/// 外部电源 = USB **或** 无线（无线经 `charge` 模块判定）。
+fn normalize_status(raw_status: &str, current_ua: f64, powered: bool) -> String {
+    if powered && current_ua > CHARGE_CURRENT_UA {
         return "Charging".into();
     }
     if current_ua < DISCHARGE_CURRENT_UA {
@@ -91,7 +107,7 @@ fn normalize_status(raw_status: &str, current_ua: f64, usb_online: bool) -> Stri
     if raw_status == "Full" {
         return "Full".into();
     }
-    if !usb_online {
+    if !powered {
         return "Discharging".into();
     }
     "Not charging".into()
@@ -172,7 +188,7 @@ fn session_outcome(peak: u8, max_pct: u8, charge_done: bool) -> SessionOutcome {
 }
 
 /// 学习「实际上限 SOC」并在插拔电时给出结论（策略见上方文档）。
-fn learn_effective_max_pct(capacity: u8, usb_online: bool, charge_done: bool) -> u8 {
+fn learn_effective_max_pct(capacity: u8, powered: bool, charge_done: bool) -> u8 {
     let max_pct = load_effective_max_pct();
 
     // ── [规则 1] raw capacity 超过当前上限 → 立即上调 ──
@@ -184,7 +200,7 @@ fn learn_effective_max_pct(capacity: u8, usb_online: bool, charge_done: bool) ->
     }
 
     // ── [规则 2] 不插电时 → 判断本次充电会话是否结束 ──
-    if !usb_online {
+    if !powered {
         let peak = load_u8(SESSION_PEAK_FILE);
 
         // 正在放电，还没充过电 → 无会话
@@ -360,8 +376,8 @@ fn display_capacity_pct(capacity: u8, effective_max_pct: u8) -> u8 {
     ((capacity as f64 / effective_max_pct as f64) * 100.0).clamp(0.0, 100.0).round() as u8
 }
 
-fn at_charge_limit(capacity: u8, effective_max_pct: u8, usb_online: bool, current_ua: f64) -> bool {
-    usb_online && capacity >= effective_max_pct && current_ua.abs() < CHARGE_CURRENT_UA
+fn at_charge_limit(capacity: u8, effective_max_pct: u8, powered: bool, current_ua: f64) -> bool {
+    powered && capacity >= effective_max_pct && current_ua.abs() < CHARGE_CURRENT_UA
 }
 
 /// 估算剩余 / 充满时间（分钟）。
@@ -408,21 +424,24 @@ pub fn collect() -> BatteryInfo {
     let current = current_ua / 1_000_000.0; // μA → A
     let temp = read_power_supply_f64("temp") / 10.0; // 0.1°C → °C
 
-    let usb_online = is_external_power_online();
-    let mut status = normalize_status(&raw_status, current_ua, usb_online);
+    let (usb_online, wireless_online) = external_power_sources();
+    // 三态：USB 优先，其次无线；同时在线按 USB 算
+    let source = ChargeSource::classify(usb_online, wireless_online);
+    let powered = source != ChargeSource::None;
+    let mut status = normalize_status(&raw_status, current_ua, powered);
 
     // 「充电器已把充电走完」：内核报 Full，或电流已收尾且容量贴近当前上限。
     // 注意用**学习前**的上限来判断，否则与 learn 内部读到的上限不一致
     let max_before = load_effective_max_pct();
-    let charge_done = usb_online
+    let charge_done = powered
         && (raw_status == "Full" || (current_ua.abs() < CHARGE_CURRENT_UA && capacity.saturating_add(2) >= max_before));
 
-    let effective_max_pct = learn_effective_max_pct(capacity, usb_online, charge_done);
+    let effective_max_pct = learn_effective_max_pct(capacity, powered, charge_done);
     let is_degraded = effective_max_pct < DEGRADED_MAX_THRESHOLD;
-    let at_limit = at_charge_limit(capacity, effective_max_pct, usb_online, current_ua);
+    let at_limit = at_charge_limit(capacity, effective_max_pct, powered, current_ua);
     let display_capacity_pct = display_capacity_pct(capacity, effective_max_pct);
 
-    if at_limit && usb_online {
+    if at_limit && powered {
         status = "Full".into();
     }
 
@@ -449,6 +468,8 @@ pub fn collect() -> BatteryInfo {
     BatteryInfo {
         capacity,
         status,
+        charge_source: source.as_str().into(),
+        charge_label: source.label().into(),
         voltage_v: voltage,
         current_ma: current * 1000.0,
         power_w: voltage * current.abs(),

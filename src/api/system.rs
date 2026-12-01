@@ -32,6 +32,72 @@ pub async fn get_refresh(State(state): State<AppState>) -> Json<Value> {
     }))
 }
 
+/// `GET /api/system/info` — 静态系统信息（面板「设置 → 系统」展示）。
+///
+/// 这些值在内核/发行版不变时不会变，面板只在启动后拉一次。
+pub async fn info() -> Json<Value> {
+    let (os_name, os_version, os_pretty) = read_os_release();
+    success(json!({
+        "os_name": os_name,
+        "os_version": os_version,
+        "os_pretty": os_pretty,
+        "kernel": read_trim("/proc/sys/kernel/osrelease"),
+        "arch": std::env::consts::ARCH,
+        "model": device_model(),
+        "hostname": read_trim("/proc/sys/kernel/hostname"),
+    }))
+}
+
+fn read_trim(path: &str) -> String {
+    std::fs::read_to_string(path).map(|s| s.trim().to_string()).unwrap_or_default()
+}
+
+/// 解析 `/etc/os-release`：优先 `PRETTY_NAME`，缺失时用 `NAME` + `VERSION_ID` 拼。
+fn read_os_release() -> (String, String, String) {
+    parse_os_release(&std::fs::read_to_string("/etc/os-release").unwrap_or_default())
+}
+
+fn parse_os_release(text: &str) -> (String, String, String) {
+    let (mut name, mut version, mut pretty) = (String::new(), String::new(), String::new());
+    for line in text.lines() {
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let value = value.trim().trim_matches('"').trim();
+        if value.is_empty() {
+            continue;
+        }
+        match key.trim() {
+            "NAME" => name = value.to_string(),
+            "VERSION_ID" => version = value.to_string(),
+            "PRETTY_NAME" => pretty = value.to_string(),
+            _ => {}
+        }
+    }
+    if pretty.is_empty() {
+        pretty = match (name.is_empty(), version.is_empty()) {
+            (false, false) => format!("{name} {version}"),
+            (false, true) => name.clone(),
+            _ => "未知系统".to_string(),
+        };
+    }
+    (name, version, pretty)
+}
+
+/// 设备型号：高通平台在 DT `/model` 里，末尾带 NUL 填充；x86 退回 DMI。
+fn device_model() -> String {
+    for path in ["/sys/firmware/devicetree/base/model", "/proc/device-tree/model"] {
+        if let Ok(raw) = std::fs::read(path) {
+            let s = String::from_utf8_lossy(&raw);
+            let s = s.trim_matches(|c: char| c == '\0' || c.is_whitespace());
+            if !s.is_empty() {
+                return s.to_string();
+            }
+        }
+    }
+    read_trim("/sys/class/dmi/id/product_name")
+}
+
 /// 设置界面刷新间隔（秒）。立即生效于采集心跳，进而驱动 WS 推送与 DRM 屏重绘；
 /// 持久化到 refresh_secs.txt，重启保留。
 pub async fn set_refresh(State(state): State<AppState>, Json(body): Json<Value>) -> Json<Value> {
@@ -114,4 +180,32 @@ pub async fn power_control(Json(body): Json<Value>) -> Json<Value> {
     });
 
     success(json!({ "action": action, "scheduled_in_ms": 1500 }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_os_release;
+
+    #[test]
+    fn os_release_prefers_pretty_name() {
+        let text = "NAME=\"Ubuntu\"\nVERSION_ID=\"26.04\"\nPRETTY_NAME=\"Ubuntu 26.04 LTS\"\n";
+        assert_eq!(
+            parse_os_release(text),
+            ("Ubuntu".into(), "26.04".into(), "Ubuntu 26.04 LTS".into())
+        );
+    }
+
+    #[test]
+    fn os_release_falls_back_to_name_and_version() {
+        let text = "NAME=Debian\nVERSION_ID=\"13\"\n";
+        assert_eq!(parse_os_release(text), ("Debian".into(), "13".into(), "Debian 13".into()));
+        assert_eq!(parse_os_release("NAME=Alpine\n").2, "Alpine");
+        assert_eq!(parse_os_release("").2, "未知系统");
+    }
+
+    #[test]
+    fn os_release_ignores_garbage_and_empty_values() {
+        let text = "# comment\nBROKEN\nPRETTY_NAME=\nNAME=\"Arch Linux\"\n";
+        assert_eq!(parse_os_release(text).2, "Arch Linux");
+    }
 }

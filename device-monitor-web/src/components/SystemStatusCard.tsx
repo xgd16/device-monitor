@@ -182,7 +182,11 @@ export function SystemStatusCard({ data, processes, netSpeed }: SystemStatusCard
           <span className="flex items-center gap-2 font-mono text-[11px]">
             <Chip
               size="sm"
-              color={hw.charging.charger_online ? 'success' : 'default'}
+              color={
+                hw.charging.charge_source === 'wired' || hw.charging.charge_source === 'wireless'
+                  ? 'success'
+                  : 'default'
+              }
               variant="secondary"
             >
               {chargeSourceLabel(hw.charging.charge_source)}
@@ -195,9 +199,10 @@ export function SystemStatusCard({ data, processes, netSpeed }: SystemStatusCard
             <span className="opacity-40">
               {fmtChargeUa(hw.charging.target_current_max_ua || hw.charging.current_max_ua)}
             </span>
-            {hw.charging.charger_online && hw.charging.power_w > 0 && (
-              <span className="opacity-40">{hw.charging.power_w.toFixed(1)}W</span>
-            )}
+            {(hw.charging.charge_source === 'wired' || hw.charging.charge_source === 'wireless') &&
+              hw.charging.power_w > 0 && (
+                <span className="opacity-40">{hw.charging.power_w.toFixed(1)}W</span>
+              )}
           </span>
         ),
       },

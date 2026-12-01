@@ -39,6 +39,10 @@ export interface ThermalZone {
 export interface BatteryInfo {
   capacity: number;
   status: string;
+  /** 充电来源三态：wired（USB）/ wireless / none，USB 优先 */
+  charge_source?: string;
+  /** 充电来源文案：USB 充电 / 无线充电 / 未充电 */
+  charge_label?: string;
   voltage_v: number;
   current_ma: number;
   power_w: number;

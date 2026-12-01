@@ -12,33 +12,19 @@
 
 | 模块 | 说明 |
 |------|------|
-| **CPU** | 总体与各核心使用率、频率、governor、负载均值；大核自动调度（见下） |
+| **CPU** | 总体与各核心使用率、频率、governor、负载均值 |
 | **内存** | 物理内存 / Swap 用量与使用率 |
 | **磁盘** | 分区容量、inode、I/O 统计、设备类型 |
 | **温度** | 遍历 `/sys/class/thermal` 全部传感器 |
-| **电池** | 电量、充放电状态、电压/电流/功率/温度、预估剩余时间；学习实际充电上限并给出健康度 |
+| **电池** | 电量、充放电状态、电压/电流/功率/温度、预估剩余时间；USB / 无线 / 未充电三态；学习实际充电上限并给出健康度 |
 | **网络** | 网卡状态、IP、累计流量；WiFi / 蓝牙详情；GPS 开关与定位状态 |
 | **代理** | mihomo / Clash Meta 状态：控制器、版本、模式、TUN、当前节点与链路、连接数、累计流量、订阅更新时间 |
 | **AI 网关** | XTokenHub 服务状态（`systemctl is-active xtokenhub`） |
 | **进程** | 进程列表、详情查看、发送信号终止进程 |
 | **日志** | 读取系统日志并支持关键字/级别过滤 |
-| **告警** | CPU 高温、内存过高、低电量、XTokenHub 离线自动告警并持久化 |
-| **终端** | Web 终端（PTY shell），支持多 Tab、resize、粘贴 |
+| **告警** | CPU 高温、内存过高、低电量、电池高温、XTokenHub 离线自动告警并持久化 |
+| **终端** | Web 终端（PTY shell），支持 resize、粘贴、重连 |
 | **文件管理** | 浏览/上传/下载/编辑/重命名/移动/复制/删除/压缩/解压 |
-
-### CPU 大核自动调度
-
-`collector/cpu_power.rs` 按「等效繁忙核心数」`demand_cores`（与在线核数无关的绝对负载）自动上下线大核，并按 5 秒采集节拍决策：
-
-| 条件 | 动作 |
-|------|------|
-| `demand >= 3.2` 核 | 开满 4 个大核（4–7 号核） |
-| `demand >= 2.4` 核 | 开 2 个大核 |
-| `demand <= 2.0` 核 | 关闭全部大核 + 小核限频 |
-| `2.0 ~ 2.4` 核 | 滞回带，维持现状 |
-| 温度 `>= 75°C` | 只允许降档或维持，禁止升档 |
-
-升档立即生效，降档需等保持期（6 × 5s = 30s）归零；所有 sysfs 写入后回读校验，写失败或内核静默丢弃时记 warn 并保持状态不变。
 
 ### 硬件控制
 
@@ -46,20 +32,20 @@
 |------|----------|
 | 手电筒（白/黄 LED） | sysfs `/sys/class/leds/*:flash/brightness` |
 | 屏幕亮度 | sysfs 背光节点 |
-| 屏幕开关 | sysfs `bl_power`，或面板 DPMS（物理屏仪表运行时） |
+| 屏幕开关 | sysfs `bl_power`（熄屏时同步停触摸与面板渲染） |
 | 状态 LED | sysfs `/sys/class/leds/white:status/brightness`；可开关、设亮度、与 CPU 使用率联动 |
-| 充电电流上限 | sysfs `current_max`（含有线/无线两档） |
+| 充电电流上限 | sysfs `current_max`，按当前来源限幅（USB 3.6A / 无线 2A） |
 | 充电模式 | 仅供电不充电 / 正常充电 |
 | GPU 频率上限 | sysfs GPU 调频节点 |
 | WiFi 省电 | `iw dev <iface> set power_save` |
 | 扬声器 | 音量 / 静音 / 测试音（按可用后端选择 sink） |
-| 振动 | 外部 `vibrate` 命令 / input 子系统 ioctl，支持多段模式 |
+| 振动 | 外部 `vibrate` 命令，支持多段模式；`test_vibrate.rs` 提供 ioctl 版测试工具 |
 | 释放内存 | `sync` + `/proc/sys/vm/drop_caches`（需 root） |
 | mihomo 订阅更新 | 执行 `MIHOMO_FETCH_SUB_SCRIPT`（默认 `/home/user/code/fetch_sub.py`） |
 
 ### NFC（Web「NFC」页）
 
-Web 端新增 **NFC** 页（顶栏导航），调用设备上的 NFC 控制器（Mi Mix 3 = NXP PN80T，i2c `3-0028`）：
+Web 端提供 **NFC** 页（顶栏导航），调用设备上的 NFC 控制器（Mi Mix 3 = NXP PN80T，i2c `3-0028`）：
 
 | 能力 | 实现方式 | 状态 |
 |------|----------|------|
@@ -76,15 +62,14 @@ Web 端新增 **NFC** 页（顶栏导航），调用设备上的 NFC 控制器�
 
 ### 物理屏与按键
 
-- **GPU 物理屏仪表**（唯一显示）：`panel/` crate（Slint 1.18 + femtovg，直驱 KMS/GLES），四页卡片布局（系统监控 / Token 用量 / 时钟 / 设置；设置页含显示方向 / 屏幕反转 / 外观主题 / 屏幕亮度滑块 / WiFi 管理 / 蓝牙开关 / GPS 开关 / 系统与电源），触摸操作（切页 / 滑动 / 底栏主题）。设置页的 **重启 / 关机** 按钮均会先弹二次确认层，确认后经 `POST /api/system/power` 交给 systemd。由 `device-monitor-launcher.sh` 拉起，与 API 服务组合为 `device-monitor.service`；面板异常退出自动重拉。
-- **按键**：电源键单击 = 屏幕熄灭/点亮（熄屏时面板暂停渲染、触摸屏经 `EVIOCGRAB` 独占停用，采集与 WS 继续；熄屏 3 秒后自动进入 suspend），双击 = 切换白光/黄光手电筒；音量上双击 = 翻转屏幕横向朝向（落盘 `rotation.txt`，面板重启后生效）
-- 旧 DRM/KMS 直绘（`--screen`）与 kmscon/ASCII 字符 TUI（`--tui`）渲染器及其回退链已于 2026-09-27 移除
+- **GPU 物理屏仪表**（唯一显示）：`panel/` crate（Slint 1.18 + femtovg，直驱 KMS/GLES），四页卡片布局（系统监控 / Token 用量 / 时钟 / 设置；设置页含显示方向 / 屏幕反转 / 外观主题 / 屏幕亮度滑块 / WiFi 管理 / 蓝牙开关 / GPS 开关 / 系统信息 / 重启关机），触摸操作（切页 / 滑动 / 底栏主题）。设置页的 **重启 / 关机** 按钮均会先弹二次确认层，确认后经 `POST /api/system/power` 交给 systemd。由 `device-monitor-launcher.sh` 拉起，与 API 服务组合为 `device-monitor.service`；面板异常退出自动重拉。
+- **按键**：电源键单击 = 屏幕熄灭/点亮（熄屏时面板暂停渲染、触摸屏经 `EVIOCGRAB` 独占停用，采集与 WS 继续）；双击 = 切换白光/黄光手电筒；音量上双击 = 翻转屏幕横向朝向（落盘 `rotation.txt`，面板重启后生效）。熄屏后自动 suspend 默认关闭，`panel-suspend.txt` 写 `1` 才启用（见「物理屏仪表（GPU 面板）」）
 
 ### 其他
 
-- **WebSocket 实时推送**：按界面刷新间隔推送完整 `SystemOverview` JSON（Web 端可调 **1/3/5/10 秒**，默认 5 秒；物理屏面板按同一刷新间隔取值）
+- **WebSocket 实时推送**：按界面刷新间隔推送完整 `SystemOverview` JSON（Web 端可调 **1/3/5/10 秒**，默认 5 秒；物理屏面板每 2 秒拉取最新快照）
 - **SQLite 历史存储**：指标快照与告警记录，默认每 30 秒落库、自动清理 7 天前数据
-- **Web 前端**：React + HeroUI，暗色/亮色主题，ECharts 趋势图
+- **Web 前端**：React + HeroUI，暗色/亮色主题，ECharts 趋势图；含 NFC 与历史报表页
 
 ---
 
@@ -116,7 +101,7 @@ flowchart TB
     Web -->|HTTP /api/*| Axum
     Web -->|WS /ws/realtime| Axum
     Web -->|静态资源| Static
-    Screen -->|REST + WS :3000| Axum
+    Screen -->|REST :3000| Axum
     API_Client --> Axum
 
     Input --> Evdev
@@ -125,15 +110,15 @@ flowchart TB
     Collector --> Cmd
     Axum --> Alert
     Alert --> Store
-    Collector -->|每 5s| Store
+    Collector -->|每 30s 落库| Store
 ```
 
 **数据流：**
 
-1. 后台任务每 **5 秒**调用 `collect_system_overview()` 采集系统指标
-2. 结果通过 `watch` channel 广播给 WebSocket 客户端；物理屏面板是独立进程，经 REST + WebSocket 从本机 API 取数
-3. 同时写入 SQLite，并触发告警引擎检查；大核调度按同一份负载数据决策
-4. 前端通过 WebSocket 接收实时数据，硬件状态/GPU 每 2 秒、系统状态卡每 5 秒、其他部分每 10–30 秒 REST 轮询
+1. 后台采集循环按 `refresh_secs`（默认 **5 秒**，可调 1/3/5/10）调用 `collect_system_overview()`；熄屏且没有 WS 客户端观察时降到 `SCREEN_OFF_REFRESH_SECS`（默认 30 秒）
+2. 结果通过 `watch` channel 广播给 WebSocket 客户端；物理屏面板是独立进程，经 REST 每 2 秒拉取最新快照
+3. 采集与落库解耦：默认每 30 秒（`METRICS_PERSIST_SECS`）写入 SQLite；每次采集都会触发告警引擎检查
+4. 前端通过 WebSocket 接收实时数据；硬件状态每 2 秒、系统状态卡每 5 秒、其他部分每 10–30 秒 REST 轮询
 
 ---
 
@@ -153,11 +138,11 @@ flowchart TB
 ```
 device-monitor/
 ├── src/                        # Rust 后端源码
-│   ├── main.rs                 # 入口：路由、后台采集、命令行参数、界面启动
+│   ├── main.rs                 # 入口：路由、后台采集、WebSocket
 │   ├── api/                    # REST API 处理器
 │   ├── collector/              # 系统指标采集（/proc、/sys）
-│   │   ├── cpu.rs / cpu_power.rs   # CPU 指标与大核自动调度
-│   │   ├── battery.rs              # 电池、健康度、充电上限
+│   │   ├── cpu.rs                  # CPU 指标
+│   │   ├── battery.rs / charge.rs  # 电池健康度、充电上限、USB/无线/未充电三态
 │   │   ├── hardware.rs             # 手电筒/背光/LED/充电/GPU/扬声器
 │   │   ├── mihomo.rs / xtokenhub.rs
 │   │   ├── hotkeys.rs / power_key.rs   # 音量键（朝向翻转）、电源键行为
@@ -168,12 +153,13 @@ device-monitor/
 │   └── ws/                     # WebSocket 推送 + PTY 终端
 ├── device-monitor-web/         # React 前端源码
 │   └── src/
-│       ├── components/         # 仪表盘卡片组件（含 NfcPanel 页）
+│       ├── components/         # 仪表盘卡片组件（含 NfcPanel、ReportsPanel）
 │       ├── hooks/              # useWebSocket、useTerminal
 │       ├── stores/             # Zustand 状态
 │       └── api/                # Axios API 封装
 ├── static/                     # 前端构建产物（由 Vite 输出，gitignore）
-├── scripts/                    # mihomo 订阅脚本与本地覆盖配置
+├── scripts/                    # mihomo 订阅脚本、systemd drop-in、CDSP 关闭脚本
+├── patches/                    # 内核侧补丁（stmfts 触摸驱动）
 ├── .opencode/rules/            # 编码规范（Rust / React / 项目指南）
 ├── panel/                      # 物理屏 GPU 面板（Slint + femtovg，独立 crate）
 ├── Cargo.toml
@@ -183,7 +169,7 @@ device-monitor/
 └── test_vibrate.rs             # 振动马达 ioctl 测试工具（rustc 直接编译）
 ```
 
-运行时生成、不纳入版本管理的文件：`device_monitor.db*`、`static/`、`target/`、`node_modules/`、`battery_effective_max.txt`、`battery_low_streak.txt`、`battery_session_peak.txt`、`refresh_secs.txt`、`rotation.txt`、`panel-suspend.txt`、`panel-theme.txt`、`panel-brightness.txt`、`panel.log`、`api.log`。
+运行时生成、不纳入版本管理的文件（见 `.gitignore`）：`device_monitor.db*`、`static/`、`target/`、`node_modules/`、`battery_effective_max.txt`、`battery_low_streak.txt`、`battery_session_peak.txt`、`battery_capacity_mah.txt`、`battery_discharge.txt`、`battery_session_done.txt`、`refresh_secs.txt`、`rotation.txt`、`panel-theme.txt`、`panel-brightness.txt`、`panel-orientation.txt`、`panel-flip.txt`、`panel-suspend.txt`、`panel-gps.txt`、`panel-bluetooth.txt`、`panel.log`、`api.log`。
 
 ---
 
@@ -191,13 +177,13 @@ device-monitor/
 
 ### 后端
 
-- **Rust** 1.85+（edition 2024）
+- **Rust** 1.88+（edition 2024，使用 let-chains）
 - **Linux** 内核，具备 `/proc`、`/sys` 文件系统
-- 可选：`ip`、`iw`、`df`、`kill`、`dmesg` 等系统命令
+- 可选系统命令：`ip` / `iw` / `nmcli`（网络与 WiFi 管理）、`bluetoothctl` / `hciconfig` / `rfkill`（蓝牙）、`pactl` / `amixer`（扬声器）、`gpspipe`（GPS 状态）、`vibrate`（振动）、`df` / `kill` / `dmesg`
 
 ### 前端（开发/构建）
 
-- **Node.js** 18+
+- **Node.js** 20.19+ / 22.12+（Vite 8 要求）
 - **pnpm** 9+
 
 ### 平台说明
@@ -206,11 +192,16 @@ device-monitor/
 
 - 电池：`/sys/class/power_supply/qcom-battery/`
 - 充电器：`/sys/class/power_supply/pmi8998-charger/`
+- 无线充电：`/sys/class/power_supply/idt/`（`present` / `online`）
 - 背光：`/sys/class/backlight/ae94000.dsi.0/`
 - 手电筒：`/sys/class/leds/white:flash`、`yellow:flash`
 - 状态 LED：`/sys/class/leds/white:status`
 
-移植到其他设备时需修改 `src/collector/battery.rs`、`src/collector/hardware.rs` 中的 sysfs 路径。
+移植到其他设备时需修改 `src/collector/battery.rs`、`src/collector/charge.rs`、`src/collector/hardware.rs` 中的 sysfs 路径。
+
+无线充电没有 udev 事件可监听，`qcom-battery/status` 又可能一直报 `Discharging`，`pmi8998-charger/online` 只代表 USB 输入。所以 `src/collector/charge.rs` 单独起一个 1s 采样线程读 `idt/present` + `idt/online`，连续 2 次采样一致才发布（debounce，滤掉线圈抖动），统一成 `USB 充电 / 无线充电 / 未充电` 三态（同时在线按 USB 算）。`idt` 节点不存在时静默降级为「未充电」，不报错也不影响其他功能。
+
+触摸屏驱动 `stmfts` 使用 `patches/stmfts5-sense-on-and-vendor-reset.patch`（内核侧，不在本仓库构建）：`input_open` / `resume` 补发 `MS_MT_SENSE_ON (0x93)`，`configure` 轮询 `CONTROLLER_READY`，`power_on` 先拉复位再上电。
 
 ---
 
@@ -250,29 +241,29 @@ cargo build --release
 
 ### 3. 开发模式
 
-**终端 1 — 后端：**
+后端监听地址写死为 `0.0.0.0:3000`，而 Vite 默认端口也是 3000、代理指向 3001，两者同时跑会冲突。任选一种方式：
+
+- **改后端端口**：把 `src/main.rs` 里的 `bind` 改成 `0.0.0.0:3001`（与现有 Vite 代理一致），然后：
 
 ```bash
+# 终端 1：后端
 cargo run
-# 默认监听 http://0.0.0.0:3000
-```
+# 监听 http://0.0.0.0:3001
 
-**终端 2 — 前端热更新：**
-
-```bash
+# 终端 2：前端热更新
 cd device-monitor-web
 pnpm install
 pnpm dev
-# Vite 开发服务器 http://0.0.0.0:3000
+# Vite http://0.0.0.0:3000，/api 与 /ws 代理到 3001
 ```
 
-> **注意：** `vite.config.ts` 中 API 代理目标为 `localhost:3001`，与后端默认端口 `3000` 不一致。开发时请将代理改为 `http://localhost:3000`，或调整后端端口以匹配。
+- **改 Vite**：`vite.config.ts` 里 `server.port` 改为 5173，`proxy` 的 `3001` 改为 `3000`，后端保持默认端口。
 
 ---
 
 ## 物理屏仪表（GPU 面板）
 
-物理屏显示由独立进程 `panel/` 承担（Slint + femtovg，直驱 KMS），经本机 REST + WebSocket 从服务端取数，触摸交互（切页 / 滑动 / 底栏主题）：
+物理屏显示由独立进程 `panel/` 承担（Slint + femtovg，直驱 KMS），经本机 REST 轮询服务端数据，触摸交互（切页 / 滑动 / 底栏主题）：
 
 设置页（第 4 页）提供的控制：
 
@@ -281,49 +272,21 @@ pnpm dev
 | 显示方向（横屏 / 竖屏 / 反转） | 落盘 `panel-orientation.txt` / `panel-flip.txt`，面板退出由启动器按新朝向重拉（约 5 秒黑屏过渡） |
 | 外观主题（深色 / 浅色） | 立即生效，落盘 `panel-theme.txt`（与底栏主题开关同源） |
 | 屏幕亮度滑块 | 下限 2%（防止拖到全黑后触摸找不回），经 `POST /api/hardware/brightness` 写背光节点；滑块拖动期间的密集回调由面板侧工作线程按 50ms 归并后下发，成功后落盘 `panel-brightness.txt`，下次启动补下发 |
+| 系统信息 | 「系统」卡展示系统版本（`/etc/os-release` 的 `PRETTY_NAME`）、内核版本（`/proc/sys/kernel/osrelease`）、设备型号（DT `model`）、面板版本、IPv4、运行时长与采集间隔。静态信息来自 `GET /api/system/info`，面板启动后拉取一次 |
 | WiFi 管理 | 打开全屏 WiFi 操作页：扫描周边网络（SSID / 加密方式 / 频段 / 信号）、点选网络、自绘键盘输入密码后连接。**只有页面打开时**才调用 `GET /api/network/wifi/scan` 触发一次射频扫描（约 3 秒），关闭页面立即作废在途结果；页面内仅「重新扫描」会再次触发。连接成功后刷新当前连接并只更新列表标记，不再额外扫描 |
-| 蓝牙开关 | 「系统 · 网络 · 电源」卡上的蓝牙按钮显示当前状态（已开启 / 已关闭），点击切换。工作线程 `POST /api/network/bluetooth`，期间按钮显示「切换中…」防重复提交；失败时错误显示在卡片脚注。优先 BlueZ `bluetoothctl power`，BlueZ 未接管 hci0 时退回 `hciconfig hci0 down/up` + `rfkill` 软锁 |
-| GPS 开关 | 「系统 · 网络 · 电源」卡的 GPS 按钮显示开关与定位状态（搜星中 / 2D 定位 / 3D 定位），点击切换。工作线程 `POST /api/network/gps`，服务端执行 `perseus-gps on\|off`（lhd → glgps → gpsd 整套栈）；关闭时同时 `systemctl disable perseus-gps`，重启后仍保持关闭。状态由 `GET /api/network/gps` 回填（gpsd TPV mode），失败错误显示在卡片脚注 |
+| 蓝牙开关 | 「电源与连接」区的蓝牙按钮显示当前状态（已开启 / 已关闭），点击切换。工作线程 `POST /api/network/bluetooth`，期间按钮显示「切换中…」防重复提交；失败时错误显示在卡片脚注。优先 BlueZ `bluetoothctl power`，BlueZ 未接管 hci0 时退回 `hciconfig hci0 down/up` + `rfkill` 软锁。开关状态写入 `panel-bluetooth.txt`，开机时由服务恢复（不依赖 `bootmac`/rfkill 的启动顺序） |
+| GPS 开关 | 「电源与连接」区的 GPS 按钮显示开关与定位状态（搜星中 / 2D 定位 / 3D 定位），点击切换。工作线程 `POST /api/network/gps`，服务端执行 `perseus-gps on\|off`（lhd → glgps → gpsd 整套栈）；关闭时同时 `systemctl disable perseus-gps`。状态写入 `panel-gps.txt`，开机时由服务恢复：关机前是开就开、是关就关。状态由 `GET /api/network/gps` 回填（gpsd TPV mode），失败错误显示在卡片脚注 |
 | 重启 / 关机 | 点击只打开确认层，确认后 `POST /api/system/power`（`{ "action": "reboot" \| "poweroff" }`）。服务端延迟 1.5 秒再执行 `systemctl --no-block`，让面板先显示「正在重启/关机…」；失败时确认层保留并显示错误，可重试 |
 
-熄屏语义：电源键 / `POST /api/hardware/screen` 只写背光 `bl_power`（4=灭）。熄屏时服务端对触摸屏 `stmfts` 的 evdev 节点做 `EVIOCGRAB` 独占：事件只进服务端 fd 并被丢弃，libinput 收不到，黑屏下的触摸不会再被面板消费（改亮度 / 主题 / 方向）；亮屏释放 grab 即恢复。**不走 input `inhibited`**：那会让驱动 close/open 并反复切 FTS5 scan mode（0x00/0xff），这台机器的触摸 IC 在多次切换后会整块失效（2026-11-01 实测，只能硬复位恢复）。服务端每 2s 巡检 `bl_power`，外部直接改背光状态也会同步。
+GPS / 蓝牙开关记忆：每次切换成功写入 `panel-gps.txt` / `panel-bluetooth.txt`，`device-monitor` 服务在开机后恢复一次（`/run/device-monitor/wireless-restored` 标记去重；普通 `systemctl restart` 不会把用户后来改过的状态拽回去）。状态文件缺失（升级后首次运行）时，先把当前实际状态固化为基线；之后的关机/重启都按关机前的开关状态还原。
 
-启动器每次拉起面板前会兜底写一次 `bl_power=0`（`unblank_backlight`）。原因：面板退出（崩溃 / 设置页切换 / 服务重启 / `pkill`）时 DRM 关掉 CRTC，msm 驱动会把 `bl_power` 置 4，而新面板实例只做渲染、从不 unblank 背光 —— 不兜底就会出现「面板进程在跑、画面也在画，但屏幕全黑」，且此时按电源键用的是服务端内存里的旧状态，越按越乱（2026-11-18 定位）。
+熄屏语义：电源键 / `POST /api/hardware/screen` 只写背光 `bl_power`（4=灭）。熄屏时服务端对触摸屏 `stmfts` 的 evdev 节点做 `EVIOCGRAB` 独占：事件只进服务端 fd 并被丢弃，libinput 收不到，黑屏下的触摸不会再被面板消费（改亮度 / 主题 / 方向）；亮屏释放 grab 即恢复。**不走 input `inhibited`**：那会让驱动 close/open 并反复切换 FTS5 scan mode（0x00/0xff），可能导致触摸 IC 失效。服务端每 2s 巡检 `bl_power`，外部直接改背光状态也会同步。
 
-熄屏后自动 suspend（2026-11-05）：默认**关闭**；`panel-suspend.txt` 写 `1` 才启用。`set_screen_power(false)` 会启动一个 3 秒延迟任务，确认屏幕仍灭且 `device-monitor-panel` 进程存在后执行一次 `systemctl suspend -i`（需要 root 的 polkit 规则；失败只记录、不重试，避免 resume 后立刻再次 suspend 的循环）。这样 DSI PLL/CRTC 也随 suspend 关闭，不再出现“背光灭了但显示链路还在跑”的 0.2W 级浪费。实测 s2idle 可正常唤醒，NetworkManager 在 resume 后自动重连 WiFi；stmfts 驱动的 `stmfts_resume` 会重新启动扫描，唤醒后触摸正常；面板 `screen-watch` 检测到 `bl_power=0` 后恢复 tick/轮询。面板进程缺失时会跳过 suspend，避免“黑屏 + 睡眠”卡死。polkit 规则示例见 `scripts/10-systemd-logind-root-ignore-inhibitors.rules`。
+启动器每次拉起面板前会兜底写一次 `bl_power=0`（`unblank_backlight`）。面板退出（崩溃 / 设置页切换 / 服务重启 / `pkill`）时 DRM 关掉 CRTC，msm 驱动会把 `bl_power` 置 4，而新面板实例只做渲染、从不 unblank 背光 —— 不兜底就会出现「面板进程在跑、画面也在画，但屏幕全黑」。
+
+熄屏后自动 suspend：默认**关闭**，`panel-suspend.txt` 写 `1` 才启用。`set_screen_power(false)` 会启动一个 3 秒延迟任务，确认屏幕仍灭且 `device-monitor-panel` 进程存在后执行一次 `systemctl suspend -i`（需要 root 的 polkit 规则，示例见 `scripts/10-systemd-logind-root-ignore-inhibitors.rules`）；失败只记录、不重试，避免 resume 后立刻再次 suspend 的循环。面板进程缺失时会跳过，避免「黑屏 + 睡眠」卡死。
 
 未使用的 CDSP 可在开机后停掉（modem 不能停：停掉后 ath10k 会报 `-108` 且 WiFi 数据面失效；ADSP 负责音频；SLPI 被 `hexagonrpcd-sdsp` 使用）。`scripts/disable-cdsp.service` 会在 `multi-user.target` 后把 `cdsp` remoteproc 置为 `offline`，需要时手动 `echo start > /sys/class/remoteproc/remoteproc1/state` 恢复。
-
-### 触摸屏（FTS5）暖重启后不扫描的修复（2026-11-01）
-
-现象：暖重启（`reboot`，不是整机断电）后触摸完全无响应；`stmfts` 仍有 ~26 次/秒 `STATUS_UPDATE` 中断，raw evdev 0 事件，面板只收到固定坐标的幽灵触点。重启、驱动 unbind/bind、整机冷断电、reset 引脚脉冲都试过，只能偶尔恢复。
-
-根因：主线 FTS5 驱动在 `input_open` 里只下发 `0xa0 0x00 0xff`（scan mode），没有像 FTS4 那样下发 `MS_MT_SENSE_ON (0x93)`。暖重启后芯片的扫描引擎停在关闭状态，scan-mode 命令被 ACK 但不会真正启动扫描；补发 `0x93` 后立即恢复（无需长复位/冷断电）。
-
-修复见 `patches/stmfts5-sense-on-and-vendor-reset.patch`（基于设备内核树里已有 ghost/stuck 补丁的 `stmfts.c`）：
-
-- `stmfts5_input_open` 在 scan mode 之后补发 `STMFTS_MS_MT_SENSE_ON`（0x93）；
-- `stmfts_resume` 在系统 suspend 恢复后，如果 input 设备仍处于打开状态（`sdata->running`），重新下发 scan mode `0xff` + `0x93`——否则 `stmfts_power_on` 只做 reset/configure，芯片不会重新扫描，表现为唤醒后屏幕亮但触摸完全无事件；
-- `stmfts5_configure` 复位后轮询 `CONTROLLER_READY`（0x03，25ms × 20）——FTS5 固件启动要做 flash CRC，冷启动时单次读会抢跑，轮询到 READY 再继续；
-- **`stmfts_power_on` 先拉复位（active-low）再使能 vdd/avdd，保持 500ms 后释放**。触摸的 vdd/avdd 在 DT 里是 `regulator-always-on` 且与显示共用，驱动无法真正切断电源，只能在“上电”阶段用长复位模拟 power-on reset；这是电池耗尽式硬断电后**第一次开机**恢复的关键；
-- 接管 DT 的厂商属性 `st,reset-gpio`（标准 `reset-gpios` 不存在），按低电平有效处理；
-- 增加 `.shutdown`：暖重启前拉复位并关闭 vdd/avdd，进一步保证下次 probe 是干净状态；
-- `reset_hold_ms` / `reset_release_ms` 模块参数默认 500/100，仅用于排障。
-
-**0% 电池 brownout**：2026-11-05 用 `sysrq o` 模拟电池耗尽式硬断电，重新开机后**第一次启动触摸就正常**（新驱动在 reset 保持 500ms + READY 轮询 + 0x93 后恢复），不再需要二次冷断电。极端情况下若仍失效，拔掉充电线、整机断电 60 秒仍是兜底方案。
-
-应用方式：
-
-```bash
-cd /home/user/build/linux-sdm845-7.1-rc1-r0
-patch -p1 < /path/to/patches/stmfts5-sense-on-and-vendor-reset.patch
-make -j8 LLVM=1 ARCH=arm64 KBUILD_MODPOST_WARN=1 M=drivers/input/touchscreen stmfts.ko
-zstd -19 -f -o /lib/modules/$(uname -r)/kernel/drivers/input/touchscreen/stmfts.ko.zst \
-  drivers/input/touchscreen/stmfts.ko
-depmod -a && modprobe -r stmfts && modprobe stmfts
-```
-
-验证：暖重启后 raw evdev 滑动 10 秒有 1400+ 字节事件、面板 `[touch-probe]` 正常增长；反复重启/熄屏亮屏不再失效。2026-11-05 电池耗尽后：拔掉充电线、RTC 冷断电约 60 秒再开机，触摸恢复（raw evdev 1560 字节）；随后用 `sysrq o` 模拟硬断电，**第一次开机**触摸即正常，面板 `[touch-probe]` 出现连续真实轨迹。
 
 ```bash
 # 构建服务端 + 面板（两个 crate 都在 workspace 默认成员里，一条命令编完）
@@ -343,7 +306,7 @@ cargo run -p device-monitor-panel -- --demo
 | `SCREEN_ROTATE` | 横屏旋转方向 `90` / `270`（未设置时读 `rotation.txt`） | `90` |
 | `SLINT_SCALE_FACTOR` | 面板缩放（2 → 逻辑 1170x540） | `2` |
 
-旧 DRM/KMS 直绘（`--screen`）与 kmscon/ASCII 字符 TUI（`--tui`）已于 2026-09-27 移除，服务进程不再接受任何命令行参数。
+服务进程本身不接受命令行参数。
 
 ---
 
@@ -394,37 +357,9 @@ journalctl -u device-monitor -f      # 面板日志见 panel.log，服务日志�
 
 附带的三个 drop-in（`/etc/systemd/system/device-monitor.service.d/`，仓库副本见 `scripts/systemd/`）：
 
-- `wait-for-network.conf` — **不再等任何网络目标**。2026-11-18 之前这里是
-  `After=/Wants=network-online.target`，后果是 WiFi 没连上时 `nm-online` 要等满 30 秒才放行，
-  这段时间面板根本没启动、屏幕全黑，而且「亮屏时刻」恰好等于「WiFi 连上时刻」，
-  看起来就像没 WiFi 就不亮屏。面板只依赖本机 API（`127.0.0.1:3000`）与 sysfs，
-  WiFi 卡片每 10 秒轮询、连上后自动回填，不该阻塞显示。连 `network.target` 也一并去掉：
-  去掉后服务在 `basic.target`（≈10.7s）就能起。
-- `priority.conf` — 开机把面板排到其它设备服务前面（`Before=` 一票 `multi-user.target`
-  服务），并给 `Nice=-10 / CPUWeight=10000 / IOWeight=10000`。开机那几秒 CPU/IO 全是
-  别的服务在抢，不加权重面板首帧会被拖到 20s+。
-- `launcher.conf` — 改用启动器、输出写入 journal（写 tty1 会触发 fbcon 重画，盖掉面板）
-
-### 开机黑屏排查（2026-11-18）
-
-现象：开机后屏幕一直不亮；拔掉 WiFi 后更明显。最后定位到**三条独立原因叠加**，都已修：
-
-1. **服务被网络门槛挡住**（见上面 `wait-for-network.conf`）：WiFi 没连上时服务要等 30s，
-   面板进程根本没起。
-2. **面板重启后背光没人点亮**：面板退出时 DRM 关 CRTC，msm 驱动把 `bl_power` 置 4；
-   新实例只渲染、不 unblank → 「进程在跑、画面在画、屏幕全黑」。启动器现在每次拉起
-   面板前兜底写 `bl_power=0`。
-3. **后端卡在无超时 TCP connect 上**：`collector::mihomo::get_json()` 用
-   `TcpStream::connect` 连 mihomo 控制器，没有超时；开机时 WiFi 还没起来，采集线程在
-   `wait_woken` 里卡了 **2 分 22 秒**，期间 API 全部超时、面板不刷新、数据库断更。
-   更糟的是服务端启动时按 `bl_power` 决定是否 `EVIOCGRAB` 独占触摸 —— 一旦它卡死，
-   触摸也一起失效。修复：
-   - `connect_with_timeout()`（900ms 预算）替代裸 `TcpStream::connect`；
-   - 采集循环改 `tokio::task::spawn_blocking`，慢采集不再占用 runtime worker；
-   - 启动器在**启动 API 之前**就点亮背光，避免服务端启动瞬间误抓触摸。
-
-验证：重启后 `Started Device Monitor` 从 **19.36s → 10.50s**，面板进程从 **20.47s → 11.62s**
-（首帧约 12s），屏幕与触摸均正常。
+- `wait-for-network.conf` — 不依赖任何网络目标（`After`/`Wants` 里没有 `network-online.target`/`network.target`）。面板只依赖本机 API（`127.0.0.1:3000`）与 sysfs，WiFi 卡片每 10 秒轮询、连上后自动回填；去掉网络门槛后服务在 `basic.target` 就能起，且 WiFi 没连上也不会阻塞首屏。
+- `priority.conf` — 开机把面板排到其它设备服务前面（`Before=` 一票 `multi-user.target` 服务），并给 `Nice=-10 / CPUWeight=10000 / IOWeight=10000`，避免开机抢 CPU/IO 拖慢面板首帧。
+- `launcher.conf` — 改用启动器、输出写入 journal（写 tty1 会触发 fbcon 重画，盖掉面板）。
 
 ---
 
@@ -445,8 +380,11 @@ journalctl -u device-monitor -f      # 面板日志见 panel.log，服务日志�
 | 方法 | 路径 | 说明 |
 |------|------|------|
 | GET | `/api/system/overview` | 完整系统概览（后台采集的最新快照） |
+| GET | `/api/system/info` | 静态系统信息：`os_pretty` / `os_name` / `os_version` / `kernel` / `arch` / `model` / `hostname`（面板「设置 → 系统」展示） |
 | GET | `/api/system/refresh` | 当前界面刷新间隔与可选项（秒） |
 | POST | `/api/system/refresh` | 设置刷新间隔，`body: { "secs": 1\|3\|5\|10 }`；立即改变采集心跳（WS 推送、DRM 屏跟随），持久化到 `refresh_secs.txt` |
+| GET | `/api/system/rotation` | 物理屏朝向（`rot90` / `rot270`）与可选项 |
+| POST | `/api/system/rotation` | 设置朝向，`body: { "rotation": "rot90" \| "rot270" }`；落盘 `rotation.txt`，面板重启后生效 |
 | POST | `/api/system/power` | 重启 / 关机，`body: { "action": "reboot" \| "poweroff" }`；1.5 秒后执行 `systemctl --no-block`，同一时间只接受一个电源操作 |
 | GET | `/api/cpu` | CPU 使用率与频率（返回采集快照，避免插入采样污染差分） |
 | GET | `/api/cpu/governor` | 当前 governor 与可用策略 |
@@ -457,15 +395,15 @@ journalctl -u device-monitor -f      # 面板日志见 panel.log，服务日志�
 | GET | `/api/memory` | 内存与 Swap |
 | GET | `/api/disk` | 磁盘分区与 I/O |
 | GET | `/api/thermal` | 温度传感器列表 |
-| GET | `/api/battery` | 电池状态（含 `effective_max_pct` / `display_capacity_pct` / `is_degraded` / `at_charge_limit`） |
+| GET | `/api/battery` | 电池状态（含 `charge_source` / `charge_label` 三态、`effective_max_pct` / `display_capacity_pct` / `is_degraded` / `at_charge_limit`） |
 | GET | `/api/network` | 网络接口列表 |
 | GET | `/api/network/wifi` | WiFi 连接信息 |
 | GET | `/api/network/wifi/scan` | 主动扫描周边 WiFi（`nmcli dev wifi list --rescan yes`，约 3 秒；仅为面板 WiFi 操作页按需调用）。返回 `ssid` / `bssid` / `signal`（0–100 百分比）/ `security` / `secure` / `frequency_mhz` / `channel` / `band` / `in_use` / `saved`，同 SSID 已去重取最强信号，按信号降序 |
 | POST | `/api/network/wifi/connect` | 连接 WiFi，`body: { "ssid": "...", "password": "..." }`；密码留空时优先激活同 SSID 的已保存配置，开放网络可省略密码。最长等待 45 秒（DHCP），失败返回 nmcli 错误文本 |
 | GET | `/api/network/bluetooth` | 蓝牙适配器信息 |
-| POST | `/api/network/bluetooth` | 开关蓝牙，`body: { "enabled": true }`。优先 BlueZ `bluetoothctl power on/off`；BlueZ 未接管适配器时退回 `hciconfig hci0 up/down` + `rfkill unblock/block bluetooth`（关闭后重启仍保持软锁） |
+| POST | `/api/network/bluetooth` | 开关蓝牙，`body: { "enabled": true }`。优先 BlueZ `bluetoothctl power on/off`；BlueZ 未接管适配器时退回 `hciconfig hci0 up/down` + `rfkill unblock/block bluetooth`。状态写入 `panel-bluetooth.txt`，开机时按上次关机前的状态恢复 |
 | GET | `/api/network/gps` | GPS 开关与定位状态：`enabled`（`perseus-gps.service`）、`gpsd`、`mode`（TPV：0 未知 / 1 无定位 / 2 2D / 3 3D）与 `lat` / `lon` / `alt` / `epx` / `epy` / `speed` |
-| POST | `/api/network/gps` | 开关 GPS，`body: { "enabled": true }`。执行 `perseus-gps on/off`（lhd → glgps → gpsd）；关闭时同时 `systemctl disable perseus-gps`（重启后保持关闭） |
+| POST | `/api/network/gps` | 开关 GPS，`body: { "enabled": true }`。执行 `perseus-gps on/off`（lhd → glgps → gpsd）；关闭时同时 `systemctl disable perseus-gps`。状态写入 `panel-gps.txt`，开机时按上次关机前的状态恢复 |
 | GET | `/api/history/metrics` | 历史指标时间序列。查询参数 `range=1h\|6h\|24h\|7d`（默认 1h）、`max_points`（默认 500，会被夹到 50–2000）。返回 `timestamps` 与 `cpu_usage`、`memory_percent`、`memory_used_mb`、`load_1/5/15`、`battery_capacity`、`battery_power_w`、`thermal_max`、`process_count`、`network_rx_kbps`、`network_tx_kbps` 等序列，以及 `count`、`range`、`from`、`to` |
 
 ### 进程管理
@@ -491,8 +429,8 @@ journalctl -u device-monitor -f      # 面板日志见 panel.log，服务日志�
 | 方法 | 路径 | 说明 |
 |------|------|------|
 | GET | `/api/alerts` | 最近 50 条告警 |
-| GET | `/api/alerts/config` | 告警阈值配置 |
-| PUT | `/api/alerts/config` | 更新阈值（尚未持久化到磁盘） |
+| GET | `/api/alerts/config` | 告警阈值配置（返回默认值） |
+| PUT | `/api/alerts/config` | 校验并回显阈值，**当前不会同步到运行中的告警引擎**（TODO） |
 
 阈值字段与默认值：
 
@@ -502,6 +440,7 @@ journalctl -u device-monitor -f      # 面板日志见 panel.log，服务日志�
 | `memory_threshold` | 90.0 | 内存使用率（%） |
 | `disk_threshold` | 90.0 | 磁盘使用率（%，当前未参与判定） |
 | `battery_low_threshold` | 15 | 低电量（%，非充电状态） |
+| `battery_temp_threshold` | 45.0 | 电池温度（°C） |
 
 另有 XTokenHub 服务离线告警。同类告警冷却时间：**300 秒**。
 
@@ -509,7 +448,7 @@ journalctl -u device-monitor -f      # 面板日志见 panel.log，服务日志�
 
 | 方法 | 路径 | 请求体 | 说明 |
 |------|------|--------|------|
-| GET | `/api/hardware` | — | 当前硬件状态（手电筒、状态 LED、CPU 联动、亮度、屏幕、充电、GPU、WiFi 省电、扬声器） |
+| GET | `/api/hardware` | — | 当前硬件状态（手电筒、状态 LED、CPU 联动、亮度、屏幕、充电（USB / 无线 / 未充电三态）、GPU、WiFi 省电、扬声器） |
 | POST | `/api/hardware/flashlight` | `{ "led": "white", "on": true }` | 手电筒 |
 | POST | `/api/hardware/brightness` | `{ "percent": 80 }` | 屏幕亮度 0–100 |
 | POST | `/api/hardware/screen` | `{ "on": true }` | 屏幕背光开关 |
@@ -519,7 +458,7 @@ journalctl -u device-monitor -f      # 面板日志见 panel.log，服务日志�
 | POST | `/api/hardware/vibrate/stop` | — | 停止振动 |
 | POST | `/api/hardware/status-led` | `{ "on": true, "percent": 50 }`（两项均可选） | 状态 LED |
 | POST | `/api/hardware/cpu-status-led-link` | `{ "enabled": true }` | CPU 使用率联动状态 LED 亮度 |
-| POST | `/api/hardware/charge-current` | `{ "microamps": 1000000 }` | 充电电流上限（µA） |
+| POST | `/api/hardware/charge-current` | `{ "microamps": 1000000 }` | 充电电流上限（µA）；按当前来源限幅：USB ≤ 3.6A、无线 ≤ 2A，超限直接报错 |
 | POST | `/api/hardware/charge-mode` | `{ "power_only": true }` | 仅供电不充电 / 正常充电 |
 | POST | `/api/hardware/gpu-max-freq` | `{ "max_mhz": 596 }` | GPU 频率上限（可选值见 `available_freqs_mhz`） |
 | POST | `/api/hardware/wifi-power-save` | `{ "enabled": true }` | WiFi 省电模式 |
@@ -557,7 +496,7 @@ journalctl -u device-monitor -f      # 面板日志见 panel.log，服务日志�
 | 方法 | 路径 | 说明 |
 |------|------|------|
 | GET | `/api/database/stats` | 记录数与时间范围 |
-| POST | `/api/database/cleanup` | 手动清理 7 天前数据并回收空间（VACUUM + WAL checkpoint） |
+| POST | `/api/database/cleanup` | 手动清理超过保留期（`RETENTION_DAYS`，默认 7 天）的数据并回收空间（VACUUM + WAL checkpoint） |
 
 ### 文件管理
 
@@ -595,7 +534,7 @@ journalctl -u device-monitor -f      # 面板日志见 panel.log，服务日志�
 
 **端点：** `ws://<host>:3000/ws/realtime`
 
-连接后，每当后台完成一次采集（约 5 秒），服务端推送一条 JSON 文本消息，结构与 `SystemOverview` 一致：
+连接后，每当后台完成一次采集（默认 5 秒，随 `refresh_secs` 可调；熄屏且无人观看时 30 秒），服务端推送一条 JSON 文本消息，结构与 `SystemOverview` 一致：
 
 ```json
 {
@@ -619,7 +558,7 @@ journalctl -u device-monitor -f      # 面板日志见 panel.log，服务日志�
 
 **端点：** `ws://<host>:3000/ws/terminal`
 
-每个连接独立 PTY shell 会话（默认 `$SHELL` 或 `/bin/sh`）。单客户端最多 **3** 个并发会话。
+每个连接独立 PTY shell 会话（默认 `$SHELL` 或 `/bin/sh`）。每个客户端 IP 最多 **3** 个并发会话。
 
 **协议：**
 
@@ -638,8 +577,8 @@ journalctl -u device-monitor -f      # 面板日志见 panel.log，服务日志�
 - **metrics 表**：每次采集的完整 `SystemOverview` JSON 快照（实测约 3.3 KB/行，其中 thermal 的 23 个传感器占约 1.4 KB、network 占约 0.8 KB）
 - **落库间隔**默认 **30 秒**（`METRICS_PERSIST_SECS` 可调）：约 2 900 行/天，7 天约 60 MB。改回 5 秒即 1.7 万行/天、7 天约 370 MB —— 库体积由「行大小 × 落库频率」决定，与保留天数无关
 - **alerts 表**：告警记录（level、title、message）
-- 自动清理：后台任务每小时删除 **7 天**前的 metrics 和 alerts，随后 `VACUUM` 并 `PRAGMA wal_checkpoint(TRUNCATE)` 回收库与 WAL
-- 电池健康状态持久化在 `battery_effective_max.txt` / `battery_session_peak.txt` / `battery_low_streak.txt`
+- 自动清理：后台任务每小时删除超过保留期（`RETENTION_DAYS`，默认 **7 天**）的 metrics 和 alerts，随后 `VACUUM` 并 `PRAGMA wal_checkpoint(TRUNCATE)` 回收库与 WAL
+- 电池状态与容量学习持久化在 `battery_effective_max.txt` / `battery_session_peak.txt` / `battery_low_streak.txt` / `battery_session_done.txt` / `battery_capacity_mah.txt` / `battery_discharge.txt`
 - 界面刷新间隔（1/3/5/10 秒，即采集心跳）持久化在 `refresh_secs.txt`，由 `POST /api/system/refresh` 写入
 
 > WAL 模式下 `VACUUM` 会先整库重写进 WAL 再 checkpoint，清理后短时间内 WAL 可达库大小量级；清理任务已自动补一次 `wal_checkpoint(TRUNCATE)`，需要立刻回收空间时直接 `POST /api/database/cleanup`。
@@ -652,12 +591,13 @@ journalctl -u device-monitor -f      # 面板日志见 panel.log，服务日志�
 |------|------|--------|
 | `RUST_LOG` | Rust 日志级别 | `info` |
 | `RETENTION_DAYS` | 历史数据保留天数 | `7` |
-| `METRICS_PERSIST_SECS` | 指标落库间隔（秒）；实时采集与推送仍为 5 秒 | `30` |
+| `METRICS_PERSIST_SECS` | 指标落库间隔（秒）；不影响实时采集（由 `refresh_secs` 控制） | `30` |
+| `SCREEN_OFF_REFRESH_SECS` | 熄屏且无 WS 客户端时的采集间隔（秒，最小 5） | `30` |
 | `MIHOMO_CONTROLLER` | mihomo 控制器地址（外置控制器，非本机也可） | `http://192.168.1.110:9090` |
 | `MIHOMO_FETCH_SUB_SCRIPT` | 订阅更新脚本路径 | `/home/user/code/fetch_sub.py` |
 | `BATTERY_EFFECTIVE_MAX_PCT` | 强制指定电池实际上限 SOC（跳过学习） | 未设置 |
 | `SHELL` | Web 终端默认 shell | `/bin/sh` |
-| `LANG` / `LC_ALL` | 服务/面板字符集（中文需 `zh_CN.UTF-8`） | 系统默认 |
+| `LANG` / `LC_ALL` | 服务/面板字符集；启动器固定为 `zh_CN.UTF-8` | 系统默认（手工启动） |
 
 启动器另有 `SCREEN_ROTATE`、`SLINT_SCALE_FACTOR`，见「物理屏仪表（GPU 面板）」。
 
@@ -671,7 +611,7 @@ RUST_LOG=debug ./target/release/device-monitor-server
 
 ## 命令行参数
 
-服务进程无命令行参数（旧渲染器模式已移除）；物理屏面板为独立二进制，支持 `--demo`（macOS 预览）与 `--page <0-2>`（直达某页）。
+服务进程无命令行参数；物理屏面板为独立二进制，支持 `--demo`（macOS 预览）与 `--page <0-3>`（直达第 1–4 页）。
 
 ---
 

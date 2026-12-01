@@ -54,6 +54,8 @@ interface HardwareState {
     charger_online: boolean;
     usb_type: string;
     charge_source: string;
+    charge_label: string;
+    wireless_charging: boolean;
     wired_max_ua: number;
     wireless_max_ua: number;
     charge_mode: string;
@@ -491,7 +493,11 @@ export function HardwareControl({ className }: { className?: string }) {
             )}
             <Chip
               size="sm"
-              color={hw.charging.charger_online ? 'success' : 'default'}
+              color={
+                hw.charging.charge_source === 'wired' || hw.charging.charge_source === 'wireless'
+                  ? 'success'
+                  : 'default'
+              }
               variant="secondary"
             >
               {chargeSourceLabel(hw.charging.charge_source)}
@@ -529,7 +535,7 @@ export function HardwareControl({ className }: { className?: string }) {
                 实际 {fmtChargeUa(hw.charging.current_max_ua)}
               </span>
             )}
-          {hw.charging.charger_online &&
+          {(hw.charging.charge_source === 'wired' || hw.charging.charge_source === 'wireless') &&
             hw.charging.power_w > 0 &&
             hw.charging.charge_mode === 'normal' && (
               <span className="text-[10px] opacity-40">
@@ -559,7 +565,11 @@ export function HardwareControl({ className }: { className?: string }) {
         </div>
         <Note>
           有线最大 18W · 无线最大 10W · 仅供电时挂起电池充电
-          {hw.charging.charger_online && hw.charging.usb_type ? ` · ${hw.charging.usb_type}` : ''}
+          {hw.charging.charge_source === 'wired' && hw.charging.usb_type
+            ? ` · ${hw.charging.usb_type}`
+            : hw.charging.charge_source === 'wireless'
+              ? ' · 无线 Qi'
+              : ''}
         </Note>
       </Panel>
 

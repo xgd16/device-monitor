@@ -4,6 +4,7 @@
 //! 聚合为 `SystemOverview` 供 API、WebSocket、TUI 和告警引擎使用。
 
 pub mod battery;
+pub mod charge;
 pub mod cpu;
 pub mod disk;
 pub mod hardware;
@@ -115,6 +116,12 @@ pub struct ThermalZone {
 pub struct BatteryInfo {
     pub capacity: u8,
     pub status: String,
+    /// 充电来源三态：`wired`（USB）/ `wireless` / `none`，USB 优先
+    #[serde(default)]
+    pub charge_source: String,
+    /// 充电来源展示文案：`USB 充电` / `无线充电` / `未充电`
+    #[serde(default)]
+    pub charge_label: String,
     pub voltage_v: f64,
     pub current_ma: f64,
     /// 当前功率（W），电压 × |电流|；充电/放电方向由 status 区分

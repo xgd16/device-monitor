@@ -8,6 +8,7 @@
 //!
 //! 路径针对高通平台定制（backlight: ae94000.dsi.0）。
 
+use super::charge::{self, ChargeSource};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::os::unix::io::AsRawFd;
@@ -81,11 +82,18 @@ pub struct ChargingState {
     pub current_now_ua: i32,
     pub voltage_now_uv: u32,
     pub power_w: f64,
+    /// pmi8998 USB 输入是否在线（**只代表 USB**，无线充电时为 false）
     pub charger_online: bool,
     /// 充电器协议类型（SDP / DCP / CDP / Unknown 等）
     pub usb_type: String,
-    /// 充电来源：`wired` / `wireless` / `none`
+    /// 充电来源：`wired`（USB）/ `wireless` / `none`，USB 优先
     pub charge_source: String,
+    /// 充电来源展示文案：`USB 充电` / `无线充电` / `未充电`
+    #[serde(default)]
+    pub charge_label: String,
+    /// 无线充电中（idt present && online，1s 轮询 + 连续 2 次 debounce）
+    #[serde(default)]
+    pub wireless_charging: bool,
     /// 有线充电最大输入电流（µA，18W@5V）
     pub wired_max_ua: u32,
     /// 无线充电最大输入电流（µA，10W@5V）
@@ -176,7 +184,6 @@ pub struct VibePattern {
 const BACKLIGHT: &str = "/sys/class/backlight/ae94000.dsi.0";
 const STATUS_LED: &str = "/sys/class/leds/white:status/brightness";
 const STATUS_LED_MAX: &str = "/sys/class/leds/white:status/max_brightness";
-const CHARGER_SUPPLY: &str = "pmi8998-charger";
 const CHARGER_CURRENT_MAX: &str = "/sys/class/power_supply/pmi8998-charger/current_max";
 const CHARGER_CURRENT_NOW: &str = "/sys/class/power_supply/pmi8998-charger/current_now";
 const CHARGER_VOLTAGE_NOW: &str = "/sys/class/power_supply/pmi8998-charger/voltage_now";
@@ -432,37 +439,6 @@ fn read_supply_field(supply: &str, field: &str) -> String {
     read_sysfs(&format!("/sys/class/power_supply/{supply}/{field}"))
 }
 
-fn wireless_charger_online() -> bool {
-    let dir = Path::new("/sys/class/power_supply");
-    let Ok(entries) = fs::read_dir(dir) else {
-        return false;
-    };
-
-    for entry in entries.flatten() {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if name == CHARGER_SUPPLY || name == BATTERY_SUPPLY || name == "battery" {
-            continue;
-        }
-        if read_supply_field(&name, "type") != "Wireless" {
-            continue;
-        }
-        if read_supply_field(&name, "online") == "1" {
-            return true;
-        }
-    }
-    false
-}
-
-fn detect_charge_source(charger_online: bool, usb_type: &str) -> String {
-    if !charger_online {
-        return "none".into();
-    }
-    if wireless_charger_online() || usb_type.to_ascii_lowercase().contains("wireless") {
-        return "wireless".into();
-    }
-    "wired".into()
-}
-
 fn charge_power_w(voltage_uv: u32, current_ua: i32) -> f64 {
     if voltage_uv == 0 || current_ua <= 0 {
         return 0.0;
@@ -557,11 +533,19 @@ fn refresh_qc_label() {
     }
 }
 
-/// 屏上用的协议短标签：QC 认证结论优先，其次按"电压抬升/限流抬升"推断快充，
-/// 最后退回 usb_type；未接充电器显示未连接。
-fn protocol_label(usb_type_now: &str, current_max_ua: u32, charger_voltage_uv: u32, online: bool, qc: &str) -> String {
-    if !online {
-        return "未连接".into();
+/// 屏上用的协议短标签：无线单列 Qi；USB 侧 QC 认证结论优先，其次按
+/// "电压抬升/限流抬升"推断快充，最后退回 usb_type；未接充电器显示未连接。
+fn protocol_label(
+    usb_type_now: &str,
+    current_max_ua: u32,
+    charger_voltage_uv: u32,
+    source: ChargeSource,
+    qc: &str,
+) -> String {
+    match source {
+        ChargeSource::None => return "未连接".into(),
+        ChargeSource::Wireless => return "Qi".into(),
+        ChargeSource::Wired => {}
     }
     if !qc.is_empty() {
         return qc.to_string();
@@ -577,15 +561,23 @@ fn protocol_label(usb_type_now: &str, current_max_ua: u32, charger_voltage_uv: u
 
 fn read_charging_state() -> ChargingState {
     let current_max_ua: u32 = read_sysfs(CHARGER_CURRENT_MAX).parse().unwrap_or(0);
+    // pmi8998 的 online 只代表 USB 输入；无线充电要走 idt 节点
     let charger_online = read_sysfs(CHARGER_ONLINE) == "1";
+    let source = charge::source(charger_online);
+    let powered = source != ChargeSource::None;
     let was_online = maybe_reapply_charge_mode(charger_online);
-    if !charger_online {
+    if !powered {
         // 拔掉后清空，避免下次插普通充电器时残留上一次的 QC 标签
         if let Ok(mut g) = qc_label_store().lock() {
             g.clear();
         }
         if let Ok(mut g) = plug_instant().lock() {
             *g = None;
+        }
+    } else if source != ChargeSource::Wired {
+        // 无线充电没有 HVDCP 握手，QC 标签无意义，直接清掉
+        if let Ok(mut g) = qc_label_store().lock() {
+            g.clear();
         }
     } else if !was_online {
         if let Ok(mut g) = plug_instant().lock() {
@@ -602,10 +594,9 @@ fn read_charging_state() -> ChargingState {
     }
     let usb_type = read_sysfs(CHARGER_USB_TYPE);
     let usb_type_now = parse_usb_type_now(&usb_type);
-    let charge_source = detect_charge_source(charger_online, &usb_type);
     let charge_mode = charge_mode_name(CHARGE_POWER_ONLY.load(Ordering::Relaxed));
 
-    // 充电器侧（PMI8998 SMB2 输入侧）
+    // 充电器侧（PMI8998 SMB2 输入侧，无线充电时无读数）
     let charger_voltage_uv: u32 = read_sysfs(CHARGER_VOLTAGE_NOW).parse().unwrap_or(0);
     let charger_current_ua: i32 = read_sysfs(CHARGER_CURRENT_NOW).parse().unwrap_or(0);
     // 电池侧（qcom-battery / PMI8998 FG）
@@ -615,7 +606,8 @@ fn read_charging_state() -> ChargingState {
     let mut voltage_now_uv = charger_voltage_uv;
     let mut current_now_ua = charger_current_ua;
 
-    if charger_online && (voltage_now_uv == 0 || current_now_ua <= 0) {
+    // 无线没有 SMB2 输入读数，功率必须从电池侧取
+    if powered && (voltage_now_uv == 0 || current_now_ua <= 0) {
         voltage_now_uv = if battery_voltage_uv > 0 { battery_voltage_uv } else { voltage_now_uv };
         if battery_current_ua > 0 {
             current_now_ua = battery_current_ua;
@@ -624,7 +616,7 @@ fn read_charging_state() -> ChargingState {
 
     let power_w = charge_power_w(voltage_now_uv, current_now_ua);
     let qc_label = qc_label_store().lock().map(|g| g.clone()).unwrap_or_default();
-    let protocol_label = protocol_label(&usb_type_now, current_max_ua, charger_voltage_uv, charger_online, &qc_label);
+    let protocol_label = protocol_label(&usb_type_now, current_max_ua, charger_voltage_uv, source, &qc_label);
 
     ChargingState {
         current_max_ua,
@@ -634,7 +626,9 @@ fn read_charging_state() -> ChargingState {
         power_w,
         charger_online,
         usb_type,
-        charge_source,
+        charge_source: source.as_str().into(),
+        charge_label: source.label().into(),
+        wireless_charging: source == ChargeSource::Wireless,
         wired_max_ua: WIRED_MAX_UA,
         wireless_max_ua: WIRELESS_MAX_UA,
         charge_mode,

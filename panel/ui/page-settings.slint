@@ -304,53 +304,61 @@ export component PageSettings inherits Rectangle {
         x: 572px;
         y: 28px;
         width: 570px;
-        height: 34px;
+        height: 32px;
+        k: "系统版本";
+        v: Sys.os-version;
+    }
+    KeyRow {
+        x: 572px;
+        y: 62px;
+        width: 570px;
+        height: 32px;
+        k: "内核版本";
+        v: Sys.kernel-version;
+    }
+    KeyRow {
+        x: 572px;
+        y: 96px;
+        width: 570px;
+        height: 32px;
+        k: "设备型号";
+        v: Sys.device-model;
+    }
+    KeyRow {
+        x: 572px;
+        y: 130px;
+        width: 570px;
+        height: 32px;
         k: "面板版本";
         v: "v" + Ui.panel-version;
     }
     KeyRow {
         x: 572px;
-        y: 64px;
+        y: 164px;
         width: 570px;
-        height: 34px;
+        height: 32px;
         k: "IPv4";
         v: Sys.ip;
     }
     KeyRow {
         x: 572px;
-        y: 100px;
+        y: 198px;
         width: 570px;
-        height: 34px;
+        height: 32px;
         k: "运行时长";
         v: Sys.uptime;
     }
     KeyRow {
         x: 572px;
-        y: 136px;
+        y: 232px;
         width: 570px;
-        height: 34px;
+        height: 32px;
         k: "采集间隔";
         v: "\{Sys.refresh-secs}s";
     }
-    KeyRow {
-        x: 572px;
-        y: 172px;
-        width: 570px;
-        height: 34px;
-        k: "屏幕状态";
-        v: Ui.screen-on ? "亮屏" : "熄屏降负载";
-    }
-    KeyRow {
-        x: 572px;
-        y: 208px;
-        width: 570px;
-        height: 34px;
-        k: "屏幕朝向";
-        v: (Ui.portrait ? "竖屏 540 × 1170" : "横屏 1170 × 540") + (Ui.flip ? " · 反转" : "");
-    }
     Rectangle {
         x: 572px;
-        y: 250px;
+        y: 268px;
         width: 570px;
         height: 1px;
         background: Theme.border;
@@ -358,13 +366,13 @@ export component PageSettings inherits Rectangle {
 
     SheetHead {
         x: 572px;
-        y: 260px;
+        y: 276px;
         width: 570px;
         title: "电源与连接";
     }
     ActionBtn {
         x: 572px;
-        y: 288px;
+        y: 304px;
         width: 110px;
         height: 64px;
         label: "WiFi";
@@ -376,7 +384,7 @@ export component PageSettings inherits Rectangle {
     }
     ActionBtn {
         x: 687px;
-        y: 288px;
+        y: 304px;
         width: 110px;
         height: 64px;
         label: "蓝牙";
@@ -389,7 +397,7 @@ export component PageSettings inherits Rectangle {
     }
     ActionBtn {
         x: 802px;
-        y: 288px;
+        y: 304px;
         width: 110px;
         height: 64px;
         label: "GPS";
@@ -402,7 +410,7 @@ export component PageSettings inherits Rectangle {
     }
     ActionBtn {
         x: 917px;
-        y: 288px;
+        y: 304px;
         width: 110px;
         height: 64px;
         label: "重启";
@@ -416,7 +424,7 @@ export component PageSettings inherits Rectangle {
     }
     ActionBtn {
         x: 1032px;
-        y: 288px;
+        y: 304px;
         width: 110px;
         height: 64px;
         label: "关机";
@@ -430,7 +438,7 @@ export component PageSettings inherits Rectangle {
     }
     Text {
         x: 572px;
-        y: 358px;
+        y: 372px;
         width: 570px;
         height: 14px;
         text: Sys.gps-error != "" ? Sys.gps-error : (Sys.bt-error != "" ? Sys.bt-error : "重启 / 关机需二次确认；操作会中断采集与面板显示");
@@ -442,7 +450,7 @@ export component PageSettings inherits Rectangle {
     }
     Text {
         x: 572px;
-        y: 372px;
+        y: 386px;
         width: 570px;
         height: 12px;
         text: "配置 panel-orientation / panel-flip / panel-theme / panel-brightness.txt · GPS 由 perseus-gps 托管";
@@ -663,49 +671,57 @@ export component PageSettingsP inherits Rectangle {
         x: 0px;
         y: 520px;
         width: 508px;
-        height: 34px;
-        k: "面板版本";
-        v: "v" + Ui.panel-version;
+        height: 32px;
+        k: "系统版本";
+        v: Sys.os-version;
     }
     KeyRow {
         x: 0px;
         y: 554px;
         width: 508px;
-        height: 34px;
-        k: "IPv4";
-        v: Sys.ip;
+        height: 32px;
+        k: "内核版本";
+        v: Sys.kernel-version;
     }
     KeyRow {
         x: 0px;
         y: 588px;
         width: 508px;
-        height: 34px;
-        k: "运行时长";
-        v: Sys.uptime;
+        height: 32px;
+        k: "设备型号";
+        v: Sys.device-model;
     }
     KeyRow {
         x: 0px;
         y: 622px;
         width: 508px;
-        height: 34px;
-        k: "采集间隔";
-        v: "\{Sys.refresh-secs}s";
+        height: 32px;
+        k: "面板版本";
+        v: "v" + Ui.panel-version;
     }
     KeyRow {
         x: 0px;
         y: 656px;
         width: 508px;
-        height: 34px;
-        k: "屏幕状态";
-        v: Ui.screen-on ? "亮屏" : "熄屏降负载";
+        height: 32px;
+        k: "IPv4";
+        v: Sys.ip;
     }
     KeyRow {
         x: 0px;
         y: 690px;
         width: 508px;
-        height: 34px;
-        k: "屏幕朝向";
-        v: (Ui.portrait ? "竖屏 540 × 1170" : "横屏 1170 × 540") + (Ui.flip ? " · 反转" : "");
+        height: 32px;
+        k: "运行时长";
+        v: Sys.uptime;
+    }
+    KeyRow {
+        x: 0px;
+        y: 724px;
+        width: 508px;
+        height: 32px;
+        k: "采集间隔";
+        v: "\{Sys.refresh-secs}s";
     }
 
     // ═══ 电源与连接 ═══ 780–992

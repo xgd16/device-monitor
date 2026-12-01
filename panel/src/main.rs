@@ -1417,7 +1417,8 @@ fn is_wet(c: u32) -> bool {
 /// hardware 侧最新值（apply_overview 组合电池胶囊/底部信息行时读取；
 /// protocol_label 只在 hardware 接口里有，overview 的 battery 节点没有）。
 struct HwLatest {
-    charger_online: bool,
+    /// 三态：`wired`（USB）/ `wireless` / `none`
+    charge_source: String,
     /// 充电器侧实测电压（µV，驱动在非充电态固定返回 0）
     charger_voltage_uv: f64,
     /// 充电器侧实测电流（µA，同上）
@@ -1431,7 +1432,7 @@ struct HwLatest {
 }
 
 static HW_LATEST: Mutex<HwLatest> = Mutex::new(HwLatest {
-    charger_online: false,
+    charge_source: String::new(),
     charger_voltage_uv: 0.0,
     charger_current_ua: 0.0,
     power_w: 0.0,
@@ -1449,12 +1450,18 @@ fn spawn_system_poller(w: Weak<App>) {
             let mut mem_hist: Vec<f32> = Vec::new();
             let mut fail = 0u32;
             let mut it = 0u64;
+            // 静态系统信息（发行版 / 内核 / 机型）只在启动后拉一次，失败则下轮重试
+            let mut sys_info_loaded = false;
             loop {
                 it += 1;
                 // 熄屏降负载：跳过拉取与上屏（screen-watch 负责唤醒，醒来 ≤2s 恢复）
                 if !SCREEN_ON.load(Ordering::Relaxed) {
                     std::thread::sleep(Duration::from_secs(2));
                     continue;
+                }
+                if !sys_info_loaded && let Ok(v) = fetch_json(&format!("{BASE}/system/info")) {
+                    apply_sys_info(&w, &v);
+                    sys_info_loaded = true;
                 }
                 match fetch_json(&format!("{BASE}/system/overview")) {
                     Ok(ov) => {
@@ -1620,10 +1627,10 @@ fn apply_overview(w: &Weak<App>, ov: &Value, ip: &str, rx: f64, tx: f64, cpu_his
     let bat = ov.get("battery").cloned().unwrap_or(json!({}));
     let bat_pct =
         if ji(&bat, "display_capacity_pct") > 0 { ji(&bat, "display_capacity_pct") } else { ji(&bat, "capacity") };
-    let (charger_online, hw_protocol, hw_brightness, chg_v_uv, chg_i_ua, hw_power, hw_limit) = {
+    let (charge_source, hw_protocol, hw_brightness, chg_v_uv, chg_i_ua, hw_power, hw_limit) = {
         let g = HW_LATEST.lock().unwrap_or_else(|p| p.into_inner());
         (
-            g.charger_online,
+            g.charge_source.clone(),
             g.protocol.clone(),
             g.brightness.clone(),
             g.charger_voltage_uv,
@@ -1632,9 +1639,26 @@ fn apply_overview(w: &Weak<App>, ov: &Value, ip: &str, rx: f64, tx: f64, cpu_his
             g.limit_s.clone(),
         )
     };
-    let (status_cn, charging) = battery_status_cn(&js(&bat, "status"));
+    // 三态：USB / 无线 / 未充电。charger_online 只代表 USB，不能用它判断无线
+    let powered = matches!(charge_source.as_str(), "wired" | "wireless");
+    let wireless = charge_source == "wireless";
+    let source_label = match charge_source.as_str() {
+        "wired" => "USB 充电",
+        "wireless" => "无线充电",
+        _ => "未充电",
+    };
+    let (mut status_cn, mut charging) = battery_status_cn(&js(&bat, "status"));
+    // qcom-battery/status 在无线充电时可能仍报 Discharging，以 idt 三态为准
+    if wireless && status_cn != "已充满" {
+        status_cn = "无线充电".into();
+        charging = true;
+    }
     let protocol = if hw_protocol.is_empty() { js(&bat, "protocol_label") } else { hw_protocol };
-    let pill = if protocol.is_empty() { status_cn.to_string() } else { format!("{status_cn} · {protocol}") };
+    let pill = if powered {
+        if protocol.is_empty() { source_label.to_string() } else { format!("{source_label} · {protocol}") }
+    } else {
+        status_cn.to_string()
+    };
     let remain = match ji(&bat, "time_left_min") {
         0 => "--".to_string(),
         n if n > 0 => format!("{}h{}m", n / 60, n % 60),
@@ -1657,7 +1681,7 @@ fn apply_overview(w: &Weak<App>, ov: &Value, ip: &str, rx: f64, tx: f64, cpu_his
     } else if jb(&bat, "at_charge_limit") {
         limit2.push_str(if limit2.is_empty() { "已到充电上限" } else { " · 已到充电上限" });
     }
-    let bat_limit2 = if charger_online {
+    let bat_limit2 = if powered {
         format!("限流 {}{}{}", hw_limit, if limit2.is_empty() { "" } else { " · " }, limit2)
     } else {
         limit2
@@ -1675,10 +1699,9 @@ fn apply_overview(w: &Weak<App>, ov: &Value, ip: &str, rx: f64, tx: f64, cpu_his
         format!("{bat_i:.0}mA")
     };
     // 电池功率：充满/仅供电时没有功率流入，直接给状态，不再显示 0.0W
-    let power_str =
-        if charger_online && !charging { status_cn.to_string() } else { format!("{:.1}W", jf(&bat, "power_w")) };
-    // 充电功率：充电中优先取充电器侧输入功率，驱动无读数时回退电池侧
-    let chg_p = if !charger_online {
+    let power_str = if powered && !charging { status_cn.to_string() } else { format!("{:.1}W", jf(&bat, "power_w")) };
+    // 充电功率：充电中优先取充电器侧输入功率，驱动无读数时（无线）回退电池侧
+    let chg_p = if !powered {
         "--".to_string()
     } else if charging {
         let pw = if hw_power > 0.05 { hw_power } else { jf(&bat, "power_w") };
@@ -1780,7 +1803,17 @@ fn apply_hardware(w: &Weak<App>, v: &Value) {
     let gpu_pct = if max > 0 { cur as f64 / max as f64 * 100.0 } else { 0.0 };
     let freq_s = if suspended { "休眠".to_string() } else { format!("{cur}") };
     let range = format!("调速区间 {min}–{max}MHz · {}", if gov.is_empty() { "n/a" } else { &gov });
-    let charger_online = jb(&charging, "charger_online");
+    // 三态来源；旧版服务端没有 charge_source 字段时按 USB online 兜底
+    let charge_source = match js(&charging, "charge_source") {
+        s if s.is_empty() => {
+            if jb(&charging, "charger_online") {
+                "wired".to_string()
+            } else {
+                "none".to_string()
+            }
+        }
+        s => s,
+    };
     let protocol = js(&charging, "protocol_label");
     let current_max = jf(&charging, "current_max_ua") as i64;
     let limit_s = if current_max >= 1_000_000 {
@@ -1796,7 +1829,7 @@ fn apply_hardware(w: &Weak<App>, v: &Value) {
     {
         let mut g = HW_LATEST.lock().unwrap_or_else(|p| p.into_inner());
         *g = HwLatest {
-            charger_online,
+            charge_source,
             charger_voltage_uv: jf(&charging, "charger_voltage_uv"),
             charger_current_ua: jf(&charging, "charger_current_ua"),
             power_w: jf(&charging, "power_w"),
@@ -1907,6 +1940,26 @@ fn apply_bluetooth(w: &Weak<App>, v: &Value) {
         let sys = ui.global::<Sys>();
         sys.set_bt(text.into());
         sys.set_bt_on(powered);
+    })
+    .ok();
+}
+
+/// 系统版本 / 内核版本 / 机型：设置页「系统」卡，静态信息只在启动后拉一次。
+fn apply_sys_info(w: &Weak<App>, v: &Value) {
+    let os = js(v, "os_pretty");
+    let kernel = js(v, "kernel");
+    let model = js(v, "model");
+    w.upgrade_in_event_loop(move |ui| {
+        let sys = ui.global::<Sys>();
+        if !os.is_empty() {
+            sys.set_os_version(os.into());
+        }
+        if !kernel.is_empty() {
+            sys.set_kernel_version(kernel.into());
+        }
+        if !model.is_empty() {
+            sys.set_device_model(model.into());
+        }
     })
     .ok();
 }
@@ -2355,6 +2408,15 @@ fn handle_ws_msg(w: &Weak<App>, text: &str) {
 // ────────────────────────── demo 模式（macOS 预览） ──────────────────────────
 
 fn spawn_demo(w: Weak<App>) {
+    // 设置页「系统」卡的静态信息（预览用，真机由 /system/info 填充）
+    apply_sys_info(
+        &w,
+        &json!({
+            "os_pretty": "Ubuntu 26.04 LTS",
+            "kernel": "7.1.0-rc1-sdm845-otg",
+            "model": "Xiaomi Mi MIX 3",
+        }),
+    );
     // 系统侧：每 2s 生成一份合成 overview
     {
         let w = w.clone();
@@ -2388,6 +2450,7 @@ fn spawn_demo(w: Weak<App>) {
                                "available_mb": 1980, "swap_used_mb": 120, "swap_total_mb": 2048},
                     "thermal": thermal,
                     "battery": {"capacity": 43, "display_capacity_pct": 43, "status": "Discharging",
+                                "charge_source": "none", "charge_label": "未充电",
                                 "voltage_v": 3.92, "current_ma": -812.0, "power_w": 3.18,
                                 "temp_celsius": 31.5, "time_left_min": 386,
                                 "effective_max_pct": 99, "health_percent": 65.5,
@@ -2411,7 +2474,8 @@ fn spawn_demo(w: Weak<App>) {
                 let hw = json!({
                     "gpu": {"cur_freq_mhz": (305.0 + 500.0 * (t * 0.8).sin().abs()) as i64,
                             "min_freq_mhz": 305, "max_freq_mhz": 845, "governor": "schedutil", "suspended": false},
-                    "charging": {"charger_online": false, "protocol_label": "", "charger_voltage_uv": 0,
+                    "charging": {"charger_online": false, "charge_source": "none", "charge_label": "未充电",
+                                 "wireless_charging": false, "protocol_label": "", "charger_voltage_uv": 0,
                                  "charger_current_ua": 0, "current_max_ua": 1_500_000},
                     "brightness": {"percent": 42},
                 });

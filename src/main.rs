@@ -43,6 +43,14 @@ async fn main() {
     // 日志：默认 info 级别，可通过 RUST_LOG 环境变量调整
     fmt().with_env_filter(EnvFilter::from_default_env().add_directive("info".parse().unwrap())).init();
 
+    // 无线充电（IDT）驱动不发 udev 事件，只能轮询：提前起采样线程，
+    // 保证首帧概览与面板就有可信的三态（API 侧也会懒启动兜底）。
+    collector::charge::ensure_sampler();
+
+    // 开机恢复上次关机前的 GPS / 蓝牙开关状态（/run 标记保证每次开机只执行一次）。
+    // 放后台线程：GPS 栈启动约 1–2 秒，不能拖慢 HTTP 服务与面板首帧。
+    std::thread::spawn(collector::network::restore_wireless_state_once);
+
     // ── 初始化存储与告警 ──
     let db = Arc::new(store::Database::new("device_monitor.db").expect("Failed to init database"));
     let alert_engine = Arc::new(RwLock::new(alert::AlertEngine::new(db.clone())));
@@ -185,6 +193,7 @@ async fn main() {
     // ── REST API 路由 ──
     let api_routes = Router::new()
         .route("/system/overview", get(api::system::overview))
+        .route("/system/info", get(api::system::info))
         .route("/system/refresh", get(api::system::get_refresh).post(api::system::set_refresh))
         .route(
             "/system/rotation",

@@ -93,6 +93,10 @@ export global Sys {
     in-out property <string> load: "-- / -- / --";
     in-out property <string> procs-count: "--";
     in-out property <int> refresh-secs: 5;
+    // 设置页「系统」卡（GET /api/system/info，面板启动时拉一次）
+    in-out property <string> os-version: "--";
+    in-out property <string> kernel-version: "--";
+    in-out property <string> device-model: "--";
 
     in-out property <float> cpu-usage: 0.0;
     in-out property <string> cpu-str: "0.0";

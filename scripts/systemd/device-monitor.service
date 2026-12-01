@@ -4,7 +4,7 @@ Description=Device Monitor Server
 [Service]
 Type=simple
 WorkingDirectory=/home/user/code/device-monitor
-ExecStart=/home/user/code/device-monitor/target/release/device-monitor-server --tui
+ExecStart=/home/user/code/device-monitor/target/release/device-monitor-server
 Restart=always
 RestartSec=5
 Environment=RUST_LOG=info

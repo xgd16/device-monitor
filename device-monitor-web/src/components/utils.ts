@@ -67,13 +67,19 @@ export function percentColor(v: number): string {
 
 export function batteryStatusLabel(
   status: string,
-  battery?: Pick<BatteryInfo, 'is_degraded' | 'at_charge_limit' | 'effective_max_pct'>,
+  battery?: Pick<
+    BatteryInfo,
+    'is_degraded' | 'at_charge_limit' | 'effective_max_pct' | 'charge_source'
+  >,
 ) {
   if (battery?.at_charge_limit && battery.is_degraded) {
     return `实际已满 (${battery.effective_max_pct ?? 100}%)`;
   }
   if (battery?.at_charge_limit) {
     return '已充满';
+  }
+  if (battery?.charge_source === 'wireless') {
+    return '无线充电';
   }
   switch (status) {
     case 'Charging':
@@ -116,11 +122,11 @@ export function chargeModeLabel(mode: string) {
 export function chargeSourceLabel(source: string) {
   switch (source) {
     case 'wired':
-      return '有线';
+      return 'USB 充电';
     case 'wireless':
-      return '无线';
+      return '无线充电';
     default:
-      return '未接入';
+      return '未充电';
   }
 }
 

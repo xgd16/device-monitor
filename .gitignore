@@ -68,6 +68,8 @@ battery_session_done.txt
 panel/target/
 panel-theme.txt
 panel-brightness.txt
+panel-gps.txt
+panel-bluetooth.txt
 
 # macOS AppleDouble / 本地备份（跨机拷贝会带 ._ 前缀资源叉）
 ._*

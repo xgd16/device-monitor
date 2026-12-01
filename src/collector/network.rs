@@ -484,6 +484,7 @@ pub fn set_bluetooth_power(enabled: bool) -> Result<(), String> {
             run_command(&bluetoothctl_cmd(), &["power", "off"], 10)?;
             let _ = run_command(&rfkill_cmd(), &["block", "bluetooth"], 5);
         }
+        write_switch_state(BLUETOOTH_STATE_FILE, enabled);
         return Ok(());
     }
 
@@ -492,9 +493,12 @@ pub fn set_bluetooth_power(enabled: bool) -> Result<(), String> {
         run_command(&rfkill_cmd(), &["unblock", "bluetooth"], 5)?;
         run_command(&hciconfig_cmd(), &["hci0", "up"], 8)?;
     } else {
-        run_command(&hciconfig_cmd(), &["hci0", "down"], 8)?;
-        let _ = run_command(&rfkill_cmd(), &["block", "bluetooth"], 5);
+        // 关：rfkill 软锁不依赖 hci0 是否已出现（开机恢复时模块可能还没加载），
+        // 所以 hci0 down 失败只当尽力而为，软锁成功即视为关闭成功。
+        let _ = run_command(&hciconfig_cmd(), &["hci0", "down"], 8);
+        run_command(&rfkill_cmd(), &["block", "bluetooth"], 5)?;
     }
+    write_switch_state(BLUETOOTH_STATE_FILE, enabled);
     Ok(())
 }
 
@@ -522,6 +526,92 @@ fn freq_to_channel_band(freq_mhz: u64) -> (u32, String) {
         5955..=7115 => (((freq_mhz - 5950) / 5) as u32, "6G".to_string()),
         _ => (0, String::new()),
     }
+}
+
+// ── 开关状态记忆（面板设置里的 GPS / 蓝牙）─────────────────────────
+//
+// 「关机前开就开、关就关」不能只靠各硬件自身的状态持久化：
+//   · GPS 关 = `perseus-gps off` + `systemctl disable`，开 = enable + start；
+//   · 蓝牙没有对应单元，开机时由 bootmac 按 rfkill 状态唤醒，而 rfkill 恢复
+//     与 bootmac 之间没有顺序保证，可能把已关闭的适配器又打开。
+// 因此统一落盘一份状态，由设备监控服务在每次开机后恢复一次（/run 标记去重）。
+
+const GPS_STATE_FILE: &str = "panel-gps.txt";
+const BLUETOOTH_STATE_FILE: &str = "panel-bluetooth.txt";
+/// /run 是 tmpfs：重启即清空，用来保证「每次开机只恢复一次」。
+const WIRELESS_RESTORE_MARKER: &str = "/run/device-monitor/wireless-restored";
+
+fn write_switch_state(path: &str, on: bool) {
+    let _ = fs::write(path, if on { "1\n" } else { "0\n" });
+}
+
+fn read_switch_state(path: &str) -> Option<bool> {
+    match fs::read_to_string(path).ok()?.trim() {
+        "1" => Some(true),
+        "0" => Some(false),
+        _ => None,
+    }
+}
+
+/// 开机恢复上次关机前的 GPS / 蓝牙开关状态。
+///
+/// 只在开机后的第一次服务启动执行（`/run` 标记），普通 `systemctl restart`
+/// 不会把用户在别处改过的状态拽回去。状态文件缺失（升级后第一次启动）时先把
+/// 当前实际状态固化成基线，这样从本次开机起就开始记忆。
+pub fn restore_wireless_state_once() {
+    let marker = Path::new(WIRELESS_RESTORE_MARKER);
+    if marker.exists() {
+        return;
+    }
+    if let Some(dir) = marker.parent()
+        && let Err(e) = fs::create_dir_all(dir)
+    {
+        tracing::warn!("创建 {} 失败: {e}", dir.display());
+        return;
+    }
+    // 先落标记再执行：执行途中服务被重启也不会重复下发
+    let _ = fs::write(marker, b"");
+
+    let gps = read_switch_state(GPS_STATE_FILE).unwrap_or_else(|| {
+        let cur = unit_active("perseus-gps");
+        write_switch_state(GPS_STATE_FILE, cur);
+        cur
+    });
+    let bt = read_switch_state(BLUETOOTH_STATE_FILE).unwrap_or_else(|| {
+        let cur = get_bluetooth_info().powered;
+        write_switch_state(BLUETOOTH_STATE_FILE, cur);
+        cur
+    });
+
+    let mut restored = Vec::new();
+    match retry_switch(|| set_gps_enabled(gps)) {
+        Ok(()) => restored.push(format!("GPS {}", if gps { "开" } else { "关" })),
+        Err(e) => tracing::warn!("开机恢复 GPS 状态失败（{}）: {e}", if gps { "开" } else { "关" }),
+    }
+    match retry_switch(|| set_bluetooth_power(bt)) {
+        Ok(()) => restored.push(format!("蓝牙 {}", if bt { "开" } else { "关" })),
+        Err(e) => tracing::warn!("开机恢复蓝牙状态失败（{}）: {e}", if bt { "开" } else { "关" }),
+    }
+    if !restored.is_empty() {
+        tracing::info!("已恢复上次关机前的开关状态：{}", restored.join(" · "));
+    }
+}
+
+/// 开机恢复可能撞上模块/固件尚未就绪（hci0 还没出现），重试几次再放弃。
+fn retry_switch(mut apply: impl FnMut() -> Result<(), String>) -> Result<(), String> {
+    let mut last = String::new();
+    for attempt in 0..5 {
+        match apply() {
+            Ok(()) => return Ok(()),
+            Err(e) => {
+                last = e;
+                if attempt < 4 {
+                    std::thread::sleep(Duration::from_secs(2));
+                }
+            }
+        }
+    }
+    Err(last)
 }
 
 // ── GNSS / GPS（perseus-gps 栈：lhd → glgps → gpsd）───────────────
@@ -609,6 +699,7 @@ pub fn set_gps_enabled(enabled: bool) -> Result<(), String> {
         }
         let _ = run_command("systemctl", &["disable", "perseus-gps"], 10);
     }
+    write_switch_state(GPS_STATE_FILE, enabled);
     Ok(())
 }
 
