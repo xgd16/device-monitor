@@ -93,9 +93,9 @@ export function StatusBar({
         }}
       />
 
-      <div className="mx-auto grid w-full max-w-[1760px] grid-cols-[1fr_auto_1fr] items-center gap-2 px-3 py-2 sm:gap-4 sm:px-4 sm:py-2.5 lg:px-5">
-        {/* 左：标识 */}
-        <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+      <div className="mx-auto grid w-full max-w-[1760px] grid-cols-[1fr_auto] items-center gap-x-2 gap-y-2 px-3 py-2 sm:gap-x-4 sm:px-4 sm:py-2.5 md:grid-cols-[1fr_auto_1fr] lg:px-5">
+        {/* 左：标识（手机第 1 行左） */}
+        <div className="col-start-1 row-start-1 flex min-w-0 items-center gap-2 sm:gap-3">
           <span
             aria-hidden
             className="size-2 shrink-0 rounded-[2px]"
@@ -113,30 +113,45 @@ export function StatusBar({
           )}
         </div>
 
-        {/* 中：页面切换（严格居中） */}
-        <NavGroup
-          value={page}
-          options={['monitor', 'terminal', 'files', 'nfc'] as const}
-          labels={PAGE_LABELS}
-          onChange={onPageChange}
-          ariaLabel="页面切换"
-        />
+        {/* 中：页面切换。手机第 2 行放页面切换 + 刷新档位，md+ 回到中间列并严格居中 */}
+        <div className="col-span-2 row-start-2 flex items-center justify-center gap-2 md:col-span-1 md:col-start-2 md:row-start-1">
+          <NavGroup
+            value={page}
+            options={['monitor', 'terminal', 'files', 'nfc'] as const}
+            labels={PAGE_LABELS}
+            onChange={onPageChange}
+            ariaLabel="页面切换"
+          />
+          {(REFRESH_OPTIONS as readonly string[]).includes(String(refreshSecs)) && (
+            <div className="md:hidden">
+              <NavGroup
+                value={String(refreshSecs) as RefreshOption}
+                options={REFRESH_OPTIONS}
+                labels={REFRESH_LABELS}
+                onChange={(v) => onRefreshChange(Number(v))}
+                ariaLabel="刷新间隔"
+              />
+            </div>
+          )}
+        </div>
 
-        {/* 右：状态 */}
-        <div className="flex min-w-0 items-center justify-end gap-2 font-mono text-[10px] text-foreground/60 sm:gap-3 sm:text-xs">
+        {/* 右：状态（手机第 1 行右） */}
+        <div className="col-start-2 row-start-1 flex min-w-0 items-center justify-end gap-2 font-mono text-[10px] text-foreground/60 sm:gap-3 sm:text-xs md:col-start-3">
           {page === 'monitor' && <span className="hidden lg:inline">运行 {fmtUptime(uptime)}</span>}
-          <span className="flex items-center gap-1.5">
+          <span className="flex shrink-0 items-center gap-1.5">
             <span className={`dm-live ${connected ? '' : 'dm-live--down'}`} />
             <span className="hidden sm:inline">{connected ? '已连接' : '断开'}</span>
           </span>
           {(REFRESH_OPTIONS as readonly string[]).includes(String(refreshSecs)) && (
-            <NavGroup
-              value={String(refreshSecs) as RefreshOption}
-              options={REFRESH_OPTIONS}
-              labels={REFRESH_LABELS}
-              onChange={(v) => onRefreshChange(Number(v))}
-              ariaLabel="刷新间隔"
-            />
+            <div className="hidden md:block">
+              <NavGroup
+                value={String(refreshSecs) as RefreshOption}
+                options={REFRESH_OPTIONS}
+                labels={REFRESH_LABELS}
+                onChange={(v) => onRefreshChange(Number(v))}
+                ariaLabel="刷新间隔"
+              />
+            </div>
           )}
           <NavGroup
             value={theme}

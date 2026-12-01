@@ -32,6 +32,9 @@ import { TerminalPanel } from './components/TerminalPanel';
 import { FileManager } from './components/FileManager';
 import { NfcPanel } from './components/NfcPanel';
 
+/** 手机端 6 个 tab 等分一行：覆盖 HeroUI 默认的 80px min-width 与 1rem 内边距 */
+const MOBILE_TAB = 'min-w-0! w-auto! flex-1! px-1! text-[11px]! sm:px-2! sm:text-xs!';
+
 export default function App() {
   const data = useDeviceStore((s) => s.data);
   const history = useDeviceStore((s) => s.history);
@@ -187,12 +190,24 @@ export default function App() {
           <div className="flex-1 min-h-0 overflow-y-auto md:hidden">
             <Tabs aria-label="导航" variant="secondary" className="w-full">
               <Tabs.List className="w-full">
-                <Tabs.Tab id="overview">概览</Tabs.Tab>
-                <Tabs.Tab id="cpu">CPU</Tabs.Tab>
-                <Tabs.Tab id="net">网络</Tabs.Tab>
-                <Tabs.Tab id="hw">控制</Tabs.Tab>
-                <Tabs.Tab id="more">更多</Tabs.Tab>
-                <Tabs.Tab id="reports">报表</Tabs.Tab>
+                <Tabs.Tab id="overview" className={MOBILE_TAB}>
+                  概览
+                </Tabs.Tab>
+                <Tabs.Tab id="cpu" className={MOBILE_TAB}>
+                  CPU
+                </Tabs.Tab>
+                <Tabs.Tab id="net" className={MOBILE_TAB}>
+                  网络
+                </Tabs.Tab>
+                <Tabs.Tab id="hw" className={MOBILE_TAB}>
+                  控制
+                </Tabs.Tab>
+                <Tabs.Tab id="more" className={MOBILE_TAB}>
+                  更多
+                </Tabs.Tab>
+                <Tabs.Tab id="reports" className={MOBILE_TAB}>
+                  报表
+                </Tabs.Tab>
               </Tabs.List>
 
               <Tabs.Panel id="overview" className="p-3 flex flex-col gap-3">
