@@ -42,6 +42,71 @@ export component LiveDot inherits Rectangle {
 }
 
 
+// ── WiFi 信号强度：手机式三弧 + 圆点 ──
+// 连接时按 dBm 点亮 1–4 段（圆点=1，内/中/外弧=2/3/4），颜色沿用 Theme.sig；
+// 断开时整枚压灰并加一道斜杠。固定 24×24，顶栏只给 x/y，不参与布局动画。
+export component WifiSignal inherits Rectangle {
+    in property <int> dbm: -100;
+    in property <bool> on: false;
+
+    width: 24px;
+    height: 24px;
+
+    // 已连接但极弱也给圆点，避免「有网却全灰」的误读。
+    // 分段与 Theme.sig 对齐：绿(-60↑)=4 段，黄(-75..-60)=2–3 段，红(<-75)=1 段。
+    property <int> level: !root.on ? 0 : (root.dbm >= -60 ? 4 : (root.dbm >= -68 ? 3 : (root.dbm >= -75 ? 2 : 1)));
+    property <color> tint: root.on ? Theme.sig(root.dbm) : Theme.muted;
+    property <color> dim: Theme.border;
+
+    // 弧线圆心 (12,19)，半径 4.8 / 8.2 / 11.6，跨度 ±45°；2px 圆端帽
+    Path {
+        width: 100%;
+        height: 100%;
+        fit: ImageFit.preserve;
+        commands: "M 8.606 15.606 A 4.8 4.8 0 0 1 15.394 15.606";
+        stroke: root.level >= 2 ? root.tint : root.dim;
+        stroke-width: 2px;
+        stroke-line-cap: round;
+        fill: transparent;
+    }
+    Path {
+        width: 100%;
+        height: 100%;
+        fit: ImageFit.preserve;
+        commands: "M 6.202 13.202 A 8.2 8.2 0 0 1 17.798 13.202";
+        stroke: root.level >= 3 ? root.tint : root.dim;
+        stroke-width: 2px;
+        stroke-line-cap: round;
+        fill: transparent;
+    }
+    Path {
+        width: 100%;
+        height: 100%;
+        fit: ImageFit.preserve;
+        commands: "M 3.797 10.797 A 11.6 11.6 0 0 1 20.203 10.797";
+        stroke: root.level >= 4 ? root.tint : root.dim;
+        stroke-width: 2px;
+        stroke-line-cap: round;
+        fill: transparent;
+    }
+    Path {
+        width: 100%;
+        height: 100%;
+        fit: ImageFit.preserve;
+        commands: "M 10.4 19 A 1.6 1.6 0 1 1 13.6 19 A 1.6 1.6 0 1 1 10.4 19";
+        fill: root.level >= 1 ? root.tint : root.dim;
+    }    if !root.on: Path {
+        width: 100%;
+        height: 100%;
+        fit: ImageFit.preserve;
+        commands: "M 5 5 L 19 19";
+        stroke: Theme.muted;
+        stroke-width: 1.6px;
+        stroke-line-cap: round;
+        fill: transparent;
+    }
+}
+
 // ── 等化器柱状图：值 0-100，新样本在右侧、越新越亮 ──
 // flat=true 为竖屏「记录纸」样式：方柱、实色、越新越实（不用渐变洗）
 export component BarChart inherits Rectangle {

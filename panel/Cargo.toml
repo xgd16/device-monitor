@@ -23,6 +23,7 @@ serde_json = "1"
 ureq = { version = "2", default-features = false }
 tungstenite = "0.30.0"
 chrono = "0.4"
+device-monitor-settings = { path = "../settings" }
 
 # 平台分流：macOS 用 winit 窗口预览；Linux(设备) 用 linuxkms + libinput 直驱 DRM。
 # 特性组合为已实测可用的组合（勿用已废弃的 backend-linuxkms-noseat，勿开 libseat）。

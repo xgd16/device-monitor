@@ -23,22 +23,26 @@ function batteryMeta(battery: BatteryInfo): { powerLabel: string; timeText: stri
   const status = battery.status;
   // 无线充电时内核 status 可能仍报 Discharging，以 charge_source 为准
   const wireless = battery.charge_source === 'wireless';
-  const charging = status === 'Charging' || (wireless && status !== 'Full');
+  const charging =
+    status === 'Charging' || (wireless && status !== 'Full' && status !== 'Supplement');
   const w = (battery.power_w ?? (battery.voltage_v * Math.abs(battery.current_ma)) / 1000).toFixed(
     1,
   );
 
   let powerLabel = `${w} W`;
   if (charging) powerLabel = `+${w} W 充电`;
+  else if (status === 'Supplement') powerLabel = `电池补压 · ${w} W`;
   else if (status === 'Discharging') powerLabel = `-${w} W 消耗`;
   else if (status === 'Not charging') powerLabel = `${w} W 待机`;
   else if (status === 'Full') {
     powerLabel = battery.at_charge_limit && battery.is_degraded ? '已达实际上限' : '已充满';
   }
-  if (wireless && status !== 'Full') powerLabel = `+${w} W 无线充电`;
+  if (wireless && status !== 'Full' && status !== 'Supplement') {
+    powerLabel = `+${w} W 无线充电`;
+  }
 
   let timeText = '';
-  if (status === 'Discharging' && !wireless && battery.time_left_min > 0) {
+  if ((status === 'Discharging' || status === 'Supplement') && battery.time_left_min > 0) {
     timeText = `剩余 ${fmtTime(battery.time_left_min)}`;
   } else if (charging && battery.time_left_min < 0 && !battery.at_charge_limit) {
     const target = battery.is_degraded ? `上限 ${battery.effective_max_pct}%` : '100%';
@@ -57,13 +61,15 @@ export function BatteryCard({ battery }: BatteryCardProps) {
   const wireless = battery.charge_source === 'wireless';
 
   const statusTone =
-    battery.status === 'Charging' || wireless
-      ? 'text-accent'
-      : battery.status === 'Full' || battery.at_charge_limit
-        ? 'text-success'
-        : displayPct < 20
-          ? 'text-danger'
-          : 'opacity-55';
+    battery.status === 'Supplement'
+      ? 'text-warning'
+      : battery.status === 'Charging' || wireless
+        ? 'text-accent'
+        : battery.status === 'Full' || battery.at_charge_limit
+          ? 'text-success'
+          : displayPct < 20
+            ? 'text-danger'
+            : 'opacity-55';
 
   return (
     <Panel

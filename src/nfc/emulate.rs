@@ -261,7 +261,8 @@ mod imp {
     const GPIO_V2_LINE_FLAG_OUTPUT: u64 = 1 << 3;
     const GPIO_V2_LINE_ATTR_ID_OUTPUT_VALUES: u32 = 2;
 
-    /// Linux ioctl 号：`_IOWR(type=0xB4, nr, T)`；该平台 `libc::ioctl` 的 request 是 `c_int`
+    /// Linux ioctl 号：`_IOWR(type=0xB4, nr, T)`；调用时按当前 libc 的
+    /// `Ioctl` 类型转换（libc 0.2.186 起不再固定为 `c_int`）。
     const fn iowr<T>(nr: u32) -> libc::c_int {
         ((3u32 << 30) | ((std::mem::size_of::<T>() as u32) << 16) | (0xB4 << 8) | nr) as libc::c_int
     }
@@ -332,7 +333,7 @@ mod imp {
             req.config.attrs[0].attr.id = GPIO_V2_LINE_ATTR_ID_OUTPUT_VALUES;
             req.config.attrs[0].attr.values = value as u64;
             req.config.attrs[0].mask = 1;
-            let rc = unsafe { libc::ioctl(chip.as_raw_fd(), GPIO_V2_GET_LINE_IOCTL, &mut req) };
+            let rc = unsafe { libc::ioctl(chip.as_raw_fd(), GPIO_V2_GET_LINE_IOCTL as _, &mut req) };
             if rc < 0 {
                 return Err(format!(
                     "请求 GPIO EN（line {EN_LINE}）失败：{}",
@@ -346,7 +347,7 @@ mod imp {
         #[allow(dead_code)]
         fn set(&self, value: u8) -> Result<(), String> {
             let mut vals = LineValues { bits: value as u64, mask: 1 };
-            let rc = unsafe { libc::ioctl(self.fd, GPIO_V2_LINE_SET_VALUES_IOCTL, &mut vals) };
+            let rc = unsafe { libc::ioctl(self.fd, GPIO_V2_LINE_SET_VALUES_IOCTL as _, &mut vals) };
             if rc < 0 {
                 return Err(format!("设置 GPIO EN 失败：{}", std::io::Error::last_os_error()));
             }
@@ -584,7 +585,7 @@ mod imp {
             .custom_flags(libc::O_NONBLOCK)
             .open(I2C_PATH)
             .map_err(|e| format!("打开 {I2C_PATH} 失败：{e}"))?;
-        if unsafe { libc::ioctl(dev.as_raw_fd(), I2C_SLAVE, I2C_ADDR as libc::c_ulong) } < 0 {
+        if unsafe { libc::ioctl(dev.as_raw_fd(), I2C_SLAVE as _, I2C_ADDR as libc::c_ulong) } < 0 {
             return Err(format!("I2C 设从地址失败：{}", std::io::Error::last_os_error()));
         }
 

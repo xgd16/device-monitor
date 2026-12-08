@@ -24,7 +24,7 @@
 | **日志** | 读取系统日志并支持关键字/级别过滤 |
 | **告警** | CPU 高温、内存过高、低电量、电池高温、XTokenHub 离线自动告警并持久化 |
 | **终端** | Web 终端（PTY shell），支持 resize、粘贴、重连 |
-| **文件管理** | 浏览/上传/下载/编辑/重命名/移动/复制/删除/压缩/解压 |
+| **文件管理** | 列表/网格（图片缩略图）/搜索/上传/下载/编辑/重命名/多选复制移动删除/压缩解压/文件夹大小扫描（单目录、一键全扫、进度与取消） |
 
 ### 硬件控制
 
@@ -63,7 +63,7 @@ Web 端提供 **NFC** 页（顶栏导航），调用设备上的 NFC 控制器�
 ### 物理屏与按键
 
 - **GPU 物理屏仪表**（唯一显示）：`panel/` crate（Slint 1.18 + femtovg，直驱 KMS/GLES），四页卡片布局（系统监控 / Token 用量 / 时钟 / 设置；设置页含显示方向 / 屏幕反转 / 外观主题 / 屏幕亮度滑块 / WiFi 管理 / 蓝牙开关 / GPS 开关 / 系统信息 / 重启关机），触摸操作（切页 / 滑动 / 底栏主题）。设置页的 **重启 / 关机** 按钮均会先弹二次确认层，确认后经 `POST /api/system/power` 交给 systemd。由 `device-monitor-launcher.sh` 拉起，与 API 服务组合为 `device-monitor.service`；面板异常退出自动重拉。
-- **按键**：电源键单击 = 屏幕熄灭/点亮（熄屏时面板暂停渲染、触摸屏经 `EVIOCGRAB` 独占停用，采集与 WS 继续）；双击 = 切换白光/黄光手电筒；音量上双击 = 翻转屏幕横向朝向（落盘 `rotation.txt`，面板重启后生效）。熄屏后自动 suspend 默认关闭，`panel-suspend.txt` 写 `1` 才启用（见「物理屏仪表（GPU 面板）」）
+- **按键**：电源键单击 = 屏幕熄灭/点亮（熄屏时面板暂停渲染、触摸屏经 `EVIOCGRAB` 独占停用，采集与 WS 继续）；双击 = 切换白光/黄光手电筒；音量上双击 = 翻转屏幕横向朝向（写入 SQLite settings 表，面板重启后生效）。熄屏后自动 suspend 默认关闭，`power.suspend_on_screen_off` 写 `1` 才启用（见「物理屏仪表（GPU 面板）」）
 
 ### 其他
 
@@ -169,7 +169,7 @@ device-monitor/
 └── test_vibrate.rs             # 振动马达 ioctl 测试工具（rustc 直接编译）
 ```
 
-运行时生成、不纳入版本管理的文件（见 `.gitignore`）：`device_monitor.db*`、`static/`、`target/`、`node_modules/`、`battery_effective_max.txt`、`battery_low_streak.txt`、`battery_session_peak.txt`、`battery_capacity_mah.txt`、`battery_discharge.txt`、`battery_session_done.txt`、`refresh_secs.txt`、`rotation.txt`、`panel-theme.txt`、`panel-brightness.txt`、`panel-orientation.txt`、`panel-flip.txt`、`panel-suspend.txt`、`panel-gps.txt`、`panel-bluetooth.txt`、`panel.log`、`api.log`。
+运行时生成、不纳入版本管理的文件（见 `.gitignore`）：`device_monitor.db*`（指标 / 告警 / settings 设置表）、`static/`、`target/`、`node_modules/`、`panel.log`、`api.log`。旧版的 `refresh_secs.txt`、`rotation.txt`、`panel-*.txt`、`battery_*.txt` 会在首次启动时自动导入 settings 表并删除。
 
 ---
 
@@ -230,7 +230,7 @@ pnpm install
 pnpm build
 cd ..
 
-# 后端构建
+# 后端构建（产出 server / panel / device-monitor-config 三个二进制）
 cargo build --release
 
 # 启动（监听 0.0.0.0:3000）
@@ -269,22 +269,22 @@ pnpm dev
 
 | 控件 | 行为 |
 |------|------|
-| 显示方向（横屏 / 竖屏 / 反转） | 落盘 `panel-orientation.txt` / `panel-flip.txt`，面板退出由启动器按新朝向重拉（约 5 秒黑屏过渡） |
-| 外观主题（深色 / 浅色） | 立即生效，落盘 `panel-theme.txt`（与底栏主题开关同源） |
-| 屏幕亮度滑块 | 下限 2%（防止拖到全黑后触摸找不回），经 `POST /api/hardware/brightness` 写背光节点；滑块拖动期间的密集回调由面板侧工作线程按 50ms 归并后下发，成功后落盘 `panel-brightness.txt`，下次启动补下发 |
+| 显示方向（横屏 / 竖屏 / 反转） | 写入 settings 表 `display.orientation` / `display.flip`，面板退出由启动器按新朝向重拉（约 5 秒黑屏过渡） |
+| 外观主题（深色 / 浅色） | 立即生效，写入 settings 表 `display.theme`（与底栏主题开关同源） |
+| 屏幕亮度滑块 | 下限 2%（防止拖到全黑后触摸找不回），经 `POST /api/hardware/brightness` 写背光节点；滑块拖动期间的密集回调由面板侧工作线程按 50ms 归并后下发，成功后写入 settings 表 `display.brightness`，下次启动补下发 |
 | 系统信息 | 「系统」卡展示系统版本（`/etc/os-release` 的 `PRETTY_NAME`）、内核版本（`/proc/sys/kernel/osrelease`）、设备型号（DT `model`）、面板版本、IPv4、运行时长与采集间隔。静态信息来自 `GET /api/system/info`，面板启动后拉取一次 |
 | WiFi 管理 | 打开全屏 WiFi 操作页：扫描周边网络（SSID / 加密方式 / 频段 / 信号）、点选网络、自绘键盘输入密码后连接。**只有页面打开时**才调用 `GET /api/network/wifi/scan` 触发一次射频扫描（约 3 秒），关闭页面立即作废在途结果；页面内仅「重新扫描」会再次触发。连接成功后刷新当前连接并只更新列表标记，不再额外扫描 |
-| 蓝牙开关 | 「电源与连接」区的蓝牙按钮显示当前状态（已开启 / 已关闭），点击切换。工作线程 `POST /api/network/bluetooth`，期间按钮显示「切换中…」防重复提交；失败时错误显示在卡片脚注。优先 BlueZ `bluetoothctl power`，BlueZ 未接管 hci0 时退回 `hciconfig hci0 down/up` + `rfkill` 软锁。开关状态写入 `panel-bluetooth.txt`，开机时由服务恢复（不依赖 `bootmac`/rfkill 的启动顺序） |
-| GPS 开关 | 「电源与连接」区的 GPS 按钮显示开关与定位状态（搜星中 / 2D 定位 / 3D 定位），点击切换。工作线程 `POST /api/network/gps`，服务端执行 `perseus-gps on\|off`（lhd → glgps → gpsd 整套栈）；关闭时同时 `systemctl disable perseus-gps`。状态写入 `panel-gps.txt`，开机时由服务恢复：关机前是开就开、是关就关。状态由 `GET /api/network/gps` 回填（gpsd TPV mode），失败错误显示在卡片脚注 |
+| 蓝牙开关 | 「电源与连接」区的蓝牙按钮显示当前状态（已开启 / 已关闭），点击切换。工作线程 `POST /api/network/bluetooth`，期间按钮显示「切换中…」防重复提交；失败时错误显示在卡片脚注。优先 BlueZ `bluetoothctl power`，BlueZ 未接管 hci0 时退回 `hciconfig hci0 down/up` + `rfkill` 软锁。开关状态写入 settings 表 `network.bluetooth_enabled`，开机时由服务恢复（不依赖 `bootmac`/rfkill 的启动顺序） |
+| GPS 开关 | 「电源与连接」区的 GPS 按钮显示开关与定位状态（搜星中 / 2D 定位 / 3D 定位），点击切换。工作线程 `POST /api/network/gps`，服务端执行 `perseus-gps on\|off`（lhd → glgps → gpsd 整套栈）；关闭时同时 `systemctl disable perseus-gps`。状态写入 settings 表 `network.gps_enabled`，开机时由服务恢复：关机前是开就开、是关就关。状态由 `GET /api/network/gps` 回填（gpsd TPV mode），失败错误显示在卡片脚注 |
 | 重启 / 关机 | 点击只打开确认层，确认后 `POST /api/system/power`（`{ "action": "reboot" \| "poweroff" }`）。服务端延迟 1.5 秒再执行 `systemctl --no-block`，让面板先显示「正在重启/关机…」；失败时确认层保留并显示错误，可重试 |
 
-GPS / 蓝牙开关记忆：每次切换成功写入 `panel-gps.txt` / `panel-bluetooth.txt`，`device-monitor` 服务在开机后恢复一次（`/run/device-monitor/wireless-restored` 标记去重；普通 `systemctl restart` 不会把用户后来改过的状态拽回去）。状态文件缺失（升级后首次运行）时，先把当前实际状态固化为基线；之后的关机/重启都按关机前的开关状态还原。
+GPS / 蓝牙开关记忆：每次切换成功写入 settings 表 `network.gps_enabled` / `network.bluetooth_enabled`，`device-monitor` 服务在开机后恢复一次（`/run/device-monitor/wireless-restored` 标记去重；普通 `systemctl restart` 不会把用户后来改过的状态拽回去）。状态文件缺失（升级后首次运行）时，先把当前实际状态固化为基线；之后的关机/重启都按关机前的开关状态还原。
 
 熄屏语义：电源键 / `POST /api/hardware/screen` 只写背光 `bl_power`（4=灭）。熄屏时服务端对触摸屏 `stmfts` 的 evdev 节点做 `EVIOCGRAB` 独占：事件只进服务端 fd 并被丢弃，libinput 收不到，黑屏下的触摸不会再被面板消费（改亮度 / 主题 / 方向）；亮屏释放 grab 即恢复。**不走 input `inhibited`**：那会让驱动 close/open 并反复切换 FTS5 scan mode（0x00/0xff），可能导致触摸 IC 失效。服务端每 2s 巡检 `bl_power`，外部直接改背光状态也会同步。
 
 启动器每次拉起面板前会兜底写一次 `bl_power=0`（`unblank_backlight`）。面板退出（崩溃 / 设置页切换 / 服务重启 / `pkill`）时 DRM 关掉 CRTC，msm 驱动会把 `bl_power` 置 4，而新面板实例只做渲染、从不 unblank 背光 —— 不兜底就会出现「面板进程在跑、画面也在画，但屏幕全黑」。
 
-熄屏后自动 suspend：默认**关闭**，`panel-suspend.txt` 写 `1` 才启用。`set_screen_power(false)` 会启动一个 3 秒延迟任务，确认屏幕仍灭且 `device-monitor-panel` 进程存在后执行一次 `systemctl suspend -i`（需要 root 的 polkit 规则，示例见 `scripts/10-systemd-logind-root-ignore-inhibitors.rules`）；失败只记录、不重试，避免 resume 后立刻再次 suspend 的循环。面板进程缺失时会跳过，避免「黑屏 + 睡眠」卡死。
+熄屏后自动 suspend：默认**关闭**，执行 `device-monitor-config set power.suspend_on_screen_off 1` 才启用。`set_screen_power(false)` 会启动一个 3 秒延迟任务，确认屏幕仍灭且 `device-monitor-panel` 进程存在后执行一次 `systemctl suspend -i`（需要 root 的 polkit 规则，示例见 `scripts/10-systemd-logind-root-ignore-inhibitors.rules`）；失败只记录、不重试，避免 resume 后立刻再次 suspend 的循环。面板进程缺失时会跳过，避免「黑屏 + 睡眠」卡死。
 
 未使用的 CDSP 可在开机后停掉（modem 不能停：停掉后 ath10k 会报 `-108` 且 WiFi 数据面失效；ADSP 负责音频；SLPI 被 `hexagonrpcd-sdsp` 使用）。`scripts/disable-cdsp.service` 会在 `multi-user.target` 后把 `cdsp` remoteproc 置为 `offline`，需要时手动 `echo start > /sys/class/remoteproc/remoteproc1/state` 恢复。
 
@@ -303,7 +303,7 @@ cargo run -p device-monitor-panel -- --demo
 
 | 变量 | 说明 | 默认 |
 |------|------|------|
-| `SCREEN_ROTATE` | 横屏旋转方向 `90` / `270`（未设置时读 `rotation.txt`） | `90` |
+| `SCREEN_ROTATE` | 强制旋转方向 `0` / `90` / `180` / `270`（未设置时按 settings 表 `display.*` 计算） | 自动 |
 | `SLINT_SCALE_FACTOR` | 面板缩放（2 → 逻辑 1170x540） | `2` |
 
 服务进程本身不接受命令行参数。
@@ -348,7 +348,7 @@ sudo ./test_vibrate 500   # 振动 500ms
 
 # 或分步执行
 cd device-monitor-web && pnpm install && pnpm build && cd ..
-cargo build --release
+cargo build --release   # server / panel / device-monitor-config 一起产出
 
 # 重启服务
 sudo systemctl restart device-monitor
@@ -382,9 +382,9 @@ journalctl -u device-monitor -f      # 面板日志见 panel.log，服务日志�
 | GET | `/api/system/overview` | 完整系统概览（后台采集的最新快照） |
 | GET | `/api/system/info` | 静态系统信息：`os_pretty` / `os_name` / `os_version` / `kernel` / `arch` / `model` / `hostname`（面板「设置 → 系统」展示） |
 | GET | `/api/system/refresh` | 当前界面刷新间隔与可选项（秒） |
-| POST | `/api/system/refresh` | 设置刷新间隔，`body: { "secs": 1\|3\|5\|10 }`；立即改变采集心跳（WS 推送、DRM 屏跟随），持久化到 `refresh_secs.txt` |
+| POST | `/api/system/refresh` | 设置刷新间隔，`body: { "secs": 1\|3\|5\|10 }`；立即改变采集心跳（WS 推送、DRM 屏跟随），持久化到 settings 表 `ui.refresh_secs` |
 | GET | `/api/system/rotation` | 物理屏朝向（`rot90` / `rot270`）与可选项 |
-| POST | `/api/system/rotation` | 设置朝向，`body: { "rotation": "rot90" \| "rot270" }`；落盘 `rotation.txt`，面板重启后生效 |
+| POST | `/api/system/rotation` | 设置朝向，`body: { "rotation": "rot90" \| "rot270" }`；写入 settings 表 `display.rotation`，面板重启后生效 |
 | POST | `/api/system/power` | 重启 / 关机，`body: { "action": "reboot" \| "poweroff" }`；1.5 秒后执行 `systemctl --no-block`，同一时间只接受一个电源操作 |
 | GET | `/api/cpu` | CPU 使用率与频率（返回采集快照，避免插入采样污染差分） |
 | GET | `/api/cpu/governor` | 当前 governor 与可用策略 |
@@ -401,9 +401,9 @@ journalctl -u device-monitor -f      # 面板日志见 panel.log，服务日志�
 | GET | `/api/network/wifi/scan` | 主动扫描周边 WiFi（`nmcli dev wifi list --rescan yes`，约 3 秒；仅为面板 WiFi 操作页按需调用）。返回 `ssid` / `bssid` / `signal`（0–100 百分比）/ `security` / `secure` / `frequency_mhz` / `channel` / `band` / `in_use` / `saved`，同 SSID 已去重取最强信号，按信号降序 |
 | POST | `/api/network/wifi/connect` | 连接 WiFi，`body: { "ssid": "...", "password": "..." }`；密码留空时优先激活同 SSID 的已保存配置，开放网络可省略密码。最长等待 45 秒（DHCP），失败返回 nmcli 错误文本 |
 | GET | `/api/network/bluetooth` | 蓝牙适配器信息 |
-| POST | `/api/network/bluetooth` | 开关蓝牙，`body: { "enabled": true }`。优先 BlueZ `bluetoothctl power on/off`；BlueZ 未接管适配器时退回 `hciconfig hci0 up/down` + `rfkill unblock/block bluetooth`。状态写入 `panel-bluetooth.txt`，开机时按上次关机前的状态恢复 |
+| POST | `/api/network/bluetooth` | 开关蓝牙，`body: { "enabled": true }`。优先 BlueZ `bluetoothctl power on/off`；BlueZ 未接管适配器时退回 `hciconfig hci0 up/down` + `rfkill unblock/block bluetooth`。状态写入 settings 表 `network.bluetooth_enabled`，开机时按上次关机前的状态恢复 |
 | GET | `/api/network/gps` | GPS 开关与定位状态：`enabled`（`perseus-gps.service`）、`gpsd`、`mode`（TPV：0 未知 / 1 无定位 / 2 2D / 3 3D）与 `lat` / `lon` / `alt` / `epx` / `epy` / `speed` |
-| POST | `/api/network/gps` | 开关 GPS，`body: { "enabled": true }`。执行 `perseus-gps on/off`（lhd → glgps → gpsd）；关闭时同时 `systemctl disable perseus-gps`。状态写入 `panel-gps.txt`，开机时按上次关机前的状态恢复 |
+| POST | `/api/network/gps` | 开关 GPS，`body: { "enabled": true }`。执行 `perseus-gps on/off`（lhd → glgps → gpsd）；关闭时同时 `systemctl disable perseus-gps`。状态写入 settings 表 `network.gps_enabled`，开机时按上次关机前的状态恢复 |
 | GET | `/api/history/metrics` | 历史指标时间序列。查询参数 `range=1h\|6h\|24h\|7d`（默认 1h）、`max_points`（默认 500，会被夹到 50–2000）。返回 `timestamps` 与 `cpu_usage`、`memory_percent`、`memory_used_mb`、`load_1/5/15`、`battery_capacity`、`battery_power_w`、`thermal_max`、`process_count`、`network_rx_kbps`、`network_tx_kbps` 等序列，以及 `count`、`range`、`from`、`to` |
 
 ### 进程管理
@@ -504,10 +504,11 @@ journalctl -u device-monitor -f      # 面板日志见 panel.log，服务日志�
 |------|------|------|
 | GET | `/api/files/list?path=` | 列目录（默认 `/`） |
 | GET | `/api/files/stat?path=` | 文件/目录元信息 |
-| GET | `/api/files/read?path=&offset=&limit=` | 读取文件（默认 256KB，最大 1MB） |
-| PUT | `/api/files/write` | 写文本文件，`body: { "path", "content", "create"? }` |
-| POST | `/api/files/upload` | multipart 上传，`path` + `file` 字段 |
-| GET | `/api/files/download?path=` | 下载文件（二进制流） |
+| GET | `/api/files/read?path=&offset=&limit=` | 读取文件（默认 256KB，最大 1MB）；返回 `total_size` / `read_size` / `truncated`；含 NUL 返回 `is_binary`，仅个别非法 UTF-8 字节返回 `encoding=utf-8-lossy`（可看不可编辑） |
+| PUT | `/api/files/write` | 写文本文件，`body: { "path", "content", "create"?, "expected_size"? }`；`expected_size` 与磁盘不一致时拒绝覆盖，临时文件 + rename 原子写 |
+| POST | `/api/files/upload` | multipart 上传，`path` + `file` 字段；流式落盘，单请求上限 4GB |
+| GET | `/api/files/download?path=&inline=` | 文件流；`inline=true/1` 内嵌预览（正确 MIME / RFC 5987 中文名）；支持单段 `Range`（206） |
+| GET | `/api/files/thumb?path=&size=` | 图片缩略图（JPEG，磁盘缓存，默认 240、最大 1024；视频/HEIC 返回 415） |
 | POST | `/api/files/mkdir` | 创建目录，`body: { "path" }` |
 | POST | `/api/files/rename` | 重命名，`body: { "from", "to" }` |
 | POST | `/api/files/move` | 移动，`body: { "from", "to" }` |
@@ -515,6 +516,11 @@ journalctl -u device-monitor -f      # 面板日志见 panel.log，服务日志�
 | DELETE | `/api/files/delete?path=&recursive=` | 删除文件或目录 |
 | POST | `/api/files/compress` | 压缩，`body: { "paths": [...], "output": "/path/a.zip", "format": "zip\|7z\|rar" }` |
 | POST | `/api/files/extract` | 解压，`body: { "path": "/path/a.zip", "dest": "/path/out", "overwrite"? }` |
+| POST | `/api/files/dirsize/scan` | 启动目录大小扫描，`body: { "root": "/当前目录", "paths": ["/dir/a", "/dir/b"] }`；返回 `job`，已有任务运行时返回同一 `job` 且 `adopted: true` |
+| GET | `/api/files/dirsize/status?job=` | 扫描进度与结果：`state`（running/done/cancelled/error）、`scanned`/`total`、实时 `bytes`/`files`、`sizes` 映射 |
+| POST | `/api/files/dirsize/cancel` | 取消扫描，`body: { "job"?: "..." }`；任务会尽快在安全检查点退出 |
+
+> 文件夹大小扫描在后台任务里递归统计，跳过 symlink 和 `/proc`、`/sys`、`/dev`，权限错误计数后继续；单次"全扫"最多 5000 个顶层目录。离开文件页会自动取消未完成的任务。
 
 压缩格式说明：
 
@@ -558,16 +564,16 @@ journalctl -u device-monitor -f      # 面板日志见 panel.log，服务日志�
 
 **端点：** `ws://<host>:3000/ws/terminal`
 
-每个连接独立 PTY shell 会话（默认 `$SHELL` 或 `/bin/sh`）。每个客户端 IP 最多 **3** 个并发会话。
+每个连接独立 PTY shell 会话（默认 `$SHELL` 或 `/bin/sh`）。每个客户端 IP 最多 **5** 个并发会话，180 秒收不到任何客户端消息（含心跳）会主动断开并回收 PTY。
 
 **协议：**
 
 | 方向 | 类型 | 说明 |
 |------|------|------|
 | 客户端 → 服务端 | Binary | 键盘/粘贴输入（原始字节） |
-| 客户端 → 服务端 | Text JSON | `{"type":"resize","cols":80,"rows":24}` |
+| 客户端 → 服务端 | Text JSON | `{"type":"resize","cols":80,"rows":24}` 调整尺寸；`{"type":"ping"}` 心跳（前端每 20 秒一次） |
 | 服务端 → 客户端 | Binary | PTY 输出 |
-| 服务端 → 客户端 | Text JSON | `{"type":"exit","code":0}` shell 退出时 |
+| 服务端 → 客户端 | Text JSON | `{"type":"pong"}` 心跳应答；`{"type":"exit","code":0}` shell 退出时 |
 
 ---
 
@@ -578,8 +584,17 @@ journalctl -u device-monitor -f      # 面板日志见 panel.log，服务日志�
 - **落库间隔**默认 **30 秒**（`METRICS_PERSIST_SECS` 可调）：约 2 900 行/天，7 天约 60 MB。改回 5 秒即 1.7 万行/天、7 天约 370 MB —— 库体积由「行大小 × 落库频率」决定，与保留天数无关
 - **alerts 表**：告警记录（level、title、message）
 - 自动清理：后台任务每小时删除超过保留期（`RETENTION_DAYS`，默认 **7 天**）的 metrics 和 alerts，随后 `VACUUM` 并 `PRAGMA wal_checkpoint(TRUNCATE)` 回收库与 WAL
-- 电池状态与容量学习持久化在 `battery_effective_max.txt` / `battery_session_peak.txt` / `battery_low_streak.txt` / `battery_session_done.txt` / `battery_capacity_mah.txt` / `battery_discharge.txt`
-- 界面刷新间隔（1/3/5/10 秒，即采集心跳）持久化在 `refresh_secs.txt`，由 `POST /api/system/refresh` 写入
+- **settings 表**：`key` / `value` / `updated_at` 三列，统一存运行时设置与少量持久状态（界面刷新间隔、朝向/竖屏/反转、主题、亮度、熄屏 suspend、GPS/蓝牙开关记忆、电池容量学习状态）
+- 电池状态与容量学习在 settings 表的 `battery.*` 键下；界面刷新间隔在 `ui.refresh_secs`，由 `POST /api/system/refresh` 写入
+- 旧版的 `refresh_secs.txt`、`rotation.txt`、`panel-*.txt`、`battery_*.txt` 会在服务或面板首次启动时自动导入并删除；可用 `device-monitor-config` 查看/修改：
+
+```bash
+target/release/device-monitor-config list
+target/release/device-monitor-config get display.rotation
+target/release/device-monitor-config set power.suspend_on_screen_off 1
+```
+
+> 升级提示：迁移是一次性的，旧文件导入成功后立即删除；请把 server / panel / device-monitor-config 三个二进制一起更新，避免新旧版本混用。
 
 > WAL 模式下 `VACUUM` 会先整库重写进 WAL 再 checkpoint，清理后短时间内 WAL 可达库大小量级；清理任务已自动补一次 `wal_checkpoint(TRUNCATE)`，需要立刻回收空间时直接 `POST /api/database/cleanup`。
 
@@ -590,6 +605,7 @@ journalctl -u device-monitor -f      # 面板日志见 panel.log，服务日志�
 | 变量 | 说明 | 默认值 |
 |------|------|--------|
 | `RUST_LOG` | Rust 日志级别 | `info` |
+| `DEVICE_MONITOR_DB` | 数据库路径（指标 / 告警 / 设置共用；相对路径按进程工作目录解析） | `device_monitor.db` |
 | `RETENTION_DAYS` | 历史数据保留天数 | `7` |
 | `METRICS_PERSIST_SECS` | 指标落库间隔（秒）；不影响实时采集（由 `refresh_secs` 控制） | `30` |
 | `SCREEN_OFF_REFRESH_SECS` | 熄屏且无 WS 客户端时的采集间隔（秒，最小 5） | `30` |

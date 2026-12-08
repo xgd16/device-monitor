@@ -50,26 +50,10 @@ static/
 # 运行时生成/状态文件
 /.device-monitor-tui-wrapper.sh
 /test_vibrate
-battery_effective_max.txt
-battery_low_streak.txt
-battery_session_peak.txt
-battery_capacity_mah.txt
-battery_discharge.txt
-battery_session_done.txt
 /Discharging
-/rotation.txt
-/refresh_secs.txt
-/theme.txt
-/panel-flip.txt
-/panel-orientation.txt
-/panel-suspend.txt
 
 # Panel
 panel/target/
-panel-theme.txt
-panel-brightness.txt
-panel-gps.txt
-panel-bluetooth.txt
 
 # macOS AppleDouble / 本地备份（跨机拷贝会带 ._ 前缀资源叉）
 ._*

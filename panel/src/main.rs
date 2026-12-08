@@ -63,37 +63,8 @@ static REFRESH_REQUESTED: AtomicBool = AtomicBool::new(false);
 /// 由 screen-watch 线程维护；tick / 轮询线程据此短路，熄屏期间零重绘零拉取。
 static SCREEN_ON: AtomicBool = AtomicBool::new(true);
 
-/// 方向偏好文件：panel-orientation.txt = 设置页手动选择（portrait/landscape，缺省横屏）；
-/// rotation.txt 沿用横屏朝向。
-const ORIENT_PREF_FILE: &str = "panel-orientation.txt";
-const ROTATION_FILE: &str = "rotation.txt";
-/// 屏幕反转偏好：panel-flip.txt = "1" 时在当前朝向上再翻 180°。
-const FLIP_FILE: &str = "panel-flip.txt";
-/// 亮度记忆：panel-brightness.txt = 设置页滑块最后一次下发成功的百分比。
-/// 背光驱动重启后回到默认值（本机 511/2047 ≈ 25%），启动时按这个文件补下发。
-const BRIGHT_FILE: &str = "panel-brightness.txt";
 /// 亮度下限（%）：2% ≈ 41/2047，仍可见；再低在强光下等于黑屏，且触摸再也调不回来。
-const MIN_BRIGHTNESS: u32 = 2;
-
-/// 有效旋转（与启动器 try_panel 完全同序）：横屏朝向(rotation.txt) → 竖屏映射
-/// (90→0 / 270→180) → 屏幕反转(+180)。返回 0/90/180/270。
-///
-/// 竖屏必须用横屏朝向减 90°：从横屏把手机转 90° 立起来时，KMS 旋转也随之
-/// 减 90°，这样竖屏的「上边」才和用户手里的物理方向一致（0 = 原生竖屏）。
-fn effective_rotation(portrait: bool, flip: bool) -> u32 {
-    let digits: String =
-        std::fs::read_to_string(ROTATION_FILE).unwrap_or_default().chars().filter(|c| c.is_ascii_digit()).collect();
-    let raw: u32 = digits.parse().unwrap_or(90); // 与启动器一致：缺省/无效 → 90
-    let base = match raw {
-        90 | 270 => raw,
-        _ => 90,
-    };
-    let mut rot = if portrait { (base + 270) % 360 } else { base };
-    if flip {
-        rot = (rot + 180) % 360;
-    }
-    rot
-}
+const MIN_BRIGHTNESS: u32 = device_monitor_settings::MIN_BRIGHTNESS;
 
 // TPS 流限频：网关每 500ms 推一条 stats.throughput（2Hz），逐条刷 UI 会让
 // Slint 渲染循环停不下来（每条消息 = 一次全屏重绘）。样本照常进滑窗，
@@ -108,7 +79,8 @@ static TPS_SEQ_DONE: AtomicU64 = AtomicU64::new(0);
 /// sync_touch_matrix 的规则内容；若字节不一致启动器会自行重写，只是退回慢路径）。
 /// 异步执行、不阻塞退出：把 udev reload/trigger/settle（1~13 秒）挪出切换关键路径。
 fn preset_touch_matrix(portrait: bool, flip: bool) {
-    let rotate = effective_rotation(portrait, flip);
+    let rotate =
+        device_monitor_settings::effective_kms_rotation(&device_monitor_settings::global().rotation(), portrait, flip);
     let m = match rotate {
         0 => "1 0 0 0 1 0",
         180 => "-1 0 1 0 -1 1",
@@ -209,6 +181,12 @@ fn wait_for_splash_handoff() {
 }
 
 fn main() {
+    // 设置库：服务端通常已经创建并迁移过；面板也自带一次初始化，保证
+    // 服务端未就绪时首帧仍有默认值（失败时 global() 回落内存库，只影响持久化）。
+    if let Err(e) = device_monitor_settings::init(&device_monitor_settings::db_path()) {
+        eprintln!("[panel] 设置库初始化失败，使用内存默认值（不持久化）：{e}");
+    }
+
     // linuxkms 后端在初始化时读环境变量；edition 2024 中 set_var 是 unsafe，
     // 此处尚无其他线程，设置是安全的。
     #[cfg(not(target_os = "macos"))]
@@ -228,25 +206,20 @@ fn main() {
         .and_then(|v| v.parse::<i32>().ok())
         .unwrap_or(0);
 
-    // ── 屏幕方向（进程常量；切换 = 设置页写 panel-orientation.txt 后退出、启动器重拉）──
-    // 优先级：PANEL_MODE env（调试）> panel-orientation.txt（设置页持久化）> 横屏。
+    // ── 屏幕方向（进程常量；切换 = 设置页写 settings 后退出、启动器重拉）──
+    // 优先级：PANEL_MODE env（调试）> settings 表 display.orientation > 横屏。
     // 竖屏时按横屏朝向推导 KMS 旋转（90→0 / 270→180），保持「哪边朝上」的用户习惯不变。
+    let stored = device_monitor_settings::global();
     let mode = std::env::var("PANEL_MODE")
         .ok()
         .filter(|m| m == "portrait" || m == "landscape")
-        .or_else(|| {
-            std::fs::read_to_string(ORIENT_PREF_FILE)
-                .ok()
-                .map(|s| s.trim().to_string())
-                .filter(|m| m == "portrait" || m == "landscape")
-        })
-        .unwrap_or_else(|| "landscape".into());
+        .unwrap_or_else(|| stored.orientation());
     let portrait = mode == "portrait";
-    // 屏幕反转：panel-flip.txt = "1" → 当前朝向再翻 180°（与启动器 try_panel 同序）
-    let flip = std::fs::read_to_string(FLIP_FILE).map(|s| s.trim() == "1").unwrap_or(false);
+    // 屏幕反转：settings 表 display.flip = 1 → 当前朝向再翻 180°（与启动器同一套算法）
+    let flip = stored.flip();
     {
-        // 后端在 app.run() 时才读该 env，此处覆盖启动器给的值（同一套文件同一套算法，结果一致）
-        let rot = effective_rotation(portrait, flip);
+        // 后端在 app.run() 时才读该 env，此处覆盖启动器给的值（同一套设置同一套算法，结果一致）
+        let rot = device_monitor_settings::effective_kms_rotation(&stored.rotation(), portrait, flip);
         unsafe { std::env::set_var("SLINT_KMS_ROTATION", rot.to_string()) };
         if portrait {
             eprintln!("[panel] 竖屏模式（SLINT_KMS_ROTATION={rot}，来源 {mode}）");
@@ -286,8 +259,8 @@ fn main() {
         }
     }
 
-    // 主题持久化（panel-theme.txt，与旧屏 theme.txt 互不干扰）
-    let dark = std::fs::read_to_string("panel-theme.txt").map(|s| s.trim() != "light").unwrap_or(true);
+    // 主题持久化（settings 表 display.theme）
+    let dark = device_monitor_settings::global().theme_is_dark();
     app.global::<Theme>().set_dark(dark);
     app.global::<Ui>().set_page(page_arg.clamp(0, 3));
     {
@@ -297,7 +270,7 @@ fn main() {
             let theme = ui.global::<Theme>();
             let dark = !theme.get_dark();
             theme.set_dark(dark);
-            let _ = std::fs::write("panel-theme.txt", if dark { "dark" } else { "light" });
+            let _ = device_monitor_settings::global().set_theme_dark(dark);
         });
     }
     // 触摸调试探针：触点逻辑坐标落 panel.log（部署期诊断，代价可忽略）
@@ -305,7 +278,7 @@ fn main() {
         eprintln!("[touch-probe] {} {kind} x={x:.1} y={y:.1} (logical 1170x540)", now_stamp());
     });
 
-    // 设置页手动选方向：设备上写偏好文件后退出（启动器 ≤5s 按新方向重拉，KMS 旋转
+    // 设置页手动选方向：设备上写 settings 后退出（启动器 ≤5s 按新方向重拉，KMS 旋转
     // 与触摸矩阵由启动器联动）；macOS 预览无 DRM/触摸牵挂，直接热切换布局便于预览。
     {
         let w = weak.clone();
@@ -320,7 +293,7 @@ fn main() {
                 return;
             }
             let m = if p { "portrait" } else { "landscape" };
-            let _ = std::fs::write(ORIENT_PREF_FILE, format!("{m}\n"));
+            let _ = device_monitor_settings::global().set_orientation(m);
             tracing_or_log(&format!("设置页手动切换方向 → {m}，退出由启动器按新方向拉起"));
             // ── B 档：先把目标方向的触摸矩阵预写好（异步），再拉起过渡 splash，
             //    然后才退出 —— splash 会在本进程退出瞬间接住 DRM 显示灰色画面。──
@@ -330,7 +303,7 @@ fn main() {
         });
     }
 
-    // 设置页屏幕反转：写 panel-flip.txt 后退出（启动器按 90↔270 / 0↔180 重拉，
+    // 设置页屏幕反转：写 settings 后退出（启动器按 90↔270 / 0↔180 重拉，
     // KMS 旋转与触摸矩阵都会跟着翻 180°）；demo 预览无 DRM，仅热切换状态便于看 UI。
     {
         let w = weak.clone();
@@ -344,7 +317,7 @@ fn main() {
             if f == flip {
                 return;
             }
-            let _ = std::fs::write(FLIP_FILE, if f { "1\n" } else { "0\n" });
+            let _ = device_monitor_settings::global().set_flip(f);
             tracing_or_log(&format!("设置页切换屏幕反转 → {f}，退出由启动器按新方向拉起"));
             spawn_transition_splash();
             preset_touch_matrix(portrait, f);
@@ -358,10 +331,7 @@ fn main() {
         let tx = if demo { None } else { Some(spawn_brightness_worker()) };
         // 亮度记忆：背光驱动重启后回到默认值，把上次下发成功的值补回去；
         // 同时用它当滑块初值，免得启动后到 4s 轮询首次回填之间有 2 秒占位值。
-        let saved = std::fs::read_to_string(BRIGHT_FILE)
-            .ok()
-            .and_then(|s| s.trim().parse::<u32>().ok())
-            .map(|v| v.clamp(MIN_BRIGHTNESS, 100));
+        let saved = device_monitor_settings::global().brightness();
         if let (Some(tx), Some(v)) = (&tx, saved) {
             let _ = tx.send(v);
         }
@@ -675,7 +645,7 @@ fn post_brightness(percent: u32) -> Result<(), String> {
 
 /// 亮度下发线程：滑块拖动期间回调密集（每秒几十次），这里用 recv_timeout 归并——
 /// 50ms 窗口内的连续值只发最后一个，且**最后一个值一定会发**（不是丢尾值的节流），
-/// 下发成功才落盘 panel-brightness.txt，避免拖动过程反复写 flash。
+/// 下发成功才写入 settings 表，避免拖动过程反复写 flash。
 fn spawn_brightness_worker() -> std::sync::mpsc::Sender<u32> {
     let (tx, rx) = std::sync::mpsc::channel::<u32>();
     std::thread::Builder::new()
@@ -688,7 +658,7 @@ fn spawn_brightness_worker() -> std::sync::mpsc::Sender<u32> {
                 }
                 match post_brightness(pct) {
                     Ok(()) => {
-                        let _ = std::fs::write(BRIGHT_FILE, format!("{pct}\n"));
+                        let _ = device_monitor_settings::global().set_brightness(pct);
                         tracing_or_log(&format!("设置页亮度 → {pct}%"));
                     }
                     Err(e) => tracing_or_log(&format!("亮度 {pct}% 下发失败：{e}")),
@@ -1582,6 +1552,7 @@ fn hostname() -> String {
 fn battery_status_cn(status: &str) -> (String, bool) {
     match status {
         "Charging" => ("充电中".into(), true),
+        "Supplement" => ("电池补压".into(), false),
         "Full" => ("已充满".into(), false),
         "Discharging" => ("放电中".into(), false),
         "Not charging" => ("未充电".into(), false),
@@ -1648,8 +1619,9 @@ fn apply_overview(w: &Weak<App>, ov: &Value, ip: &str, rx: f64, tx: f64, cpu_his
         _ => "未充电",
     };
     let (mut status_cn, mut charging) = battery_status_cn(&js(&bat, "status"));
-    // qcom-battery/status 在无线充电时可能仍报 Discharging，以 idt 三态为准
-    if wireless && status_cn != "已充满" {
+    // qcom-battery/status 在无线充电时可能仍报 Discharging，以 idt 三态为准；
+    // 「电池补压」是已确认的独立状态，不能被改写成「无线充电」。
+    if wireless && matches!(status_cn.as_str(), "充电中" | "放电中" | "未充电") {
         status_cn = "无线充电".into();
         charging = true;
     }

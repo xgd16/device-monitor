@@ -9,7 +9,6 @@
 
 use super::{error, success};
 use crate::AppState;
-use crate::store;
 use axum::Json;
 use axum::extract::State;
 use serde_json::{Value, json};
@@ -28,7 +27,7 @@ pub async fn overview(State(state): State<AppState>) -> Json<Value> {
 pub async fn get_refresh(State(state): State<AppState>) -> Json<Value> {
     success(json!({
         "refresh_secs": state.refresh_secs.load(Ordering::Relaxed),
-        "choices": store::settings::REFRESH_CHOICES,
+        "choices": device_monitor_settings::REFRESH_CHOICES,
     }))
 }
 
@@ -99,17 +98,17 @@ fn device_model() -> String {
 }
 
 /// 设置界面刷新间隔（秒）。立即生效于采集心跳，进而驱动 WS 推送与 DRM 屏重绘；
-/// 持久化到 refresh_secs.txt，重启保留。
+/// 持久化到 SQLite settings 表（key = ui.refresh_secs），重启保留。
 pub async fn set_refresh(State(state): State<AppState>, Json(body): Json<Value>) -> Json<Value> {
     let Some(secs) = body.get("secs").and_then(|v| v.as_u64()) else {
         return error("缺少 secs（整数秒）");
     };
-    if !store::settings::REFRESH_CHOICES.contains(&secs) {
-        return error(&format!("刷新间隔仅支持 {:?} 秒", store::settings::REFRESH_CHOICES));
+    if !device_monitor_settings::REFRESH_CHOICES.contains(&secs) {
+        return error(&format!("刷新间隔仅支持 {:?} 秒", device_monitor_settings::REFRESH_CHOICES));
     }
 
     state.refresh_secs.store(secs, Ordering::Relaxed);
-    if let Err(e) = store::settings::save_refresh_secs(secs) {
+    if let Err(e) = device_monitor_settings::global().set_refresh_secs(secs) {
         // 设置已即时生效，落盘失败只影响重启后的恢复
         tracing::warn!("保存刷新间隔失败: {e}");
     }
@@ -117,27 +116,27 @@ pub async fn set_refresh(State(state): State<AppState>, Json(body): Json<Value>)
     success(json!({ "refresh_secs": secs }))
 }
 
-/// 物理屏当前朝向（供 Web 端展示；实际渲染由启动器拉起面板时读取 rotation.txt 生效）。
+/// 物理屏当前朝向（供 Web 端展示；实际渲染由启动器/面板读取 settings 表生效）。
 pub async fn get_rotation() -> Json<Value> {
     success(json!({
         "rot270": crate::collector::hotkeys::rot270(),
         "rotation": if crate::collector::hotkeys::rot270() { "rot270" } else { "rot90" },
-        "choices": store::settings::ROTATION_CHOICES,
+        "choices": device_monitor_settings::ROTATION_CHOICES,
     }))
 }
 
-/// 设置物理屏朝向。与双击音量上走同一条状态与落盘路径（rotation.txt），
+/// 设置物理屏朝向。与双击音量上走同一条状态与落盘路径（settings 表 display.rotation），
 /// 由启动器在拉起面板时生效（面板重启后按新朝向渲染）。
 pub async fn set_rotation(Json(body): Json<Value>) -> Json<Value> {
     let Some(rot) = body.get("rotation").and_then(|v| v.as_str()) else {
         return error("缺少 rotation（rot90 / rot270）");
     };
-    if !store::settings::ROTATION_CHOICES.contains(&rot) {
-        return error(&format!("朝向仅支持 {:?}", store::settings::ROTATION_CHOICES));
+    if !device_monitor_settings::ROTATION_CHOICES.contains(&rot) {
+        return error(&format!("朝向仅支持 {:?}", device_monitor_settings::ROTATION_CHOICES));
     }
     let rot270 = rot == "rot270";
     crate::collector::hotkeys::set_rot270(rot270);
-    if let Err(e) = store::settings::save_rotation(rot) {
+    if let Err(e) = device_monitor_settings::global().set_rotation(rot) {
         tracing::warn!("保存屏幕朝向失败: {e}");
     }
     tracing::info!("屏幕朝向改为 {rot}（来源：API）");

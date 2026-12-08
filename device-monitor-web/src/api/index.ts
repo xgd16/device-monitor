@@ -9,6 +9,7 @@ import type {
   DatabaseStats,
   FileListResponse,
   FileReadResponse,
+  SizeScanStatus,
   NfcStatus,
   NfcTag,
   NfcReadResult,
@@ -22,6 +23,39 @@ const api = axios.create({
   baseURL: '/api',
   timeout: 10000,
 });
+
+/** 后端统一返回 `{code:0,data}` / `{code:-1,error}`，HTTP 状态永远是 200；这里统一转成异常 */
+export class ApiError extends Error {
+  code: number;
+  constructor(message: string, code = -1) {
+    super(message);
+    this.name = 'ApiError';
+    this.code = code;
+  }
+}
+
+api.interceptors.response.use(
+  (res) => {
+    const body = res.data as { code?: number; error?: string } | undefined;
+    if (body && typeof body === 'object' && typeof body.code === 'number' && body.code !== 0) {
+      return Promise.reject(new ApiError(body.error || '请求失败', body.code));
+    }
+    return res;
+  },
+  (err) => {
+    const msg = err?.response?.data?.error;
+    if (typeof msg === 'string' && msg) {
+      return Promise.reject(new ApiError(msg, err.response?.status ?? -1));
+    }
+    return Promise.reject(err);
+  },
+);
+
+export function errorMessage(e: unknown, fallback = '操作失败'): string {
+  if (e instanceof Error && e.message) return e.message;
+  const msg = (e as { response?: { data?: { error?: string } } })?.response?.data?.error;
+  return msg || fallback;
+}
 
 export const fetchOverview = () =>
   api.get<{ data: SystemOverview }>('/system/overview').then((r) => r.data.data);
@@ -63,7 +97,7 @@ export const fetchHistoryMetrics = (range: string = '24h', maxPoints = 500) =>
 export const fetchDatabaseStats = () =>
   api.get('/database/stats').then((r) => r.data.data as DatabaseStats);
 export const fetchAlertConfig = () => api.get('/alerts/config').then((r) => r.data.data);
-export const updateAlertConfig = (config: any) =>
+export const updateAlertConfig = (config: Record<string, unknown>) =>
   api.put('/alerts/config', config).then((r) => r.data.data);
 export const fetchHardware = () => api.get('/hardware').then((r) => r.data.data);
 export const setFlashlight = (led: string, on: boolean) =>
@@ -116,10 +150,16 @@ export const readFile = (path: string, offset = 0, limit = 256 * 1024) =>
     .get('/files/read', { params: { path, offset, limit } })
     .then((r) => r.data.data as FileReadResponse);
 
-export const writeFile = (path: string, content: string, create = false) =>
-  api.put('/files/write', { path, content, create }).then((r) => r.data);
+export const writeFile = (path: string, content: string, create = false, expectedSize?: number) =>
+  api
+    .put('/files/write', { path, content, create, expected_size: expectedSize })
+    .then((r) => r.data);
 
-export const uploadFiles = (dirPath: string, files: File[]) => {
+export const uploadFiles = (
+  dirPath: string,
+  files: File[],
+  onProgress?: (percent: number) => void,
+) => {
   const form = new FormData();
   form.append('path', dirPath);
   for (const f of files) {
@@ -128,7 +168,10 @@ export const uploadFiles = (dirPath: string, files: File[]) => {
   return api
     .post('/files/upload', form, {
       headers: { 'Content-Type': 'multipart/form-data' },
-      timeout: 120000,
+      timeout: 0, // 大文件不设总超时，由浏览器/网络决定
+      onUploadProgress: (e) => {
+        if (onProgress && e.total) onProgress(Math.round((e.loaded / e.total) * 100));
+      },
     })
     .then((r) => r.data);
 };
@@ -136,7 +179,11 @@ export const uploadFiles = (dirPath: string, files: File[]) => {
 export const downloadUrl = (path: string) => `/api/files/download?path=${encodeURIComponent(path)}`;
 
 export const previewUrl = (path: string) =>
-  `/api/files/download?path=${encodeURIComponent(path)}&inline=1`;
+  `/api/files/download?path=${encodeURIComponent(path)}&inline=true`;
+
+/** 网格视图缩略图；v 用文件修改时间让浏览器缓存自动失效 */
+export const thumbUrl = (path: string, size = 240, version = 0) =>
+  `/api/files/thumb?path=${encodeURIComponent(path)}&size=${size}&v=${version}`;
 
 export const mkdir = (path: string) => api.post('/files/mkdir', { path }).then((r) => r.data);
 
@@ -159,6 +206,23 @@ export const compressFiles = (paths: string[], output: string, format: ArchiveFo
 
 export const extractFiles = (path: string, dest: string, overwrite = false) =>
   api.post('/files/extract', { path, dest, overwrite }, { timeout: 300000 }).then((r) => r.data);
+
+// ── 文件夹大小扫描 ──
+
+export interface SizeScanStart {
+  job: string;
+  root: string;
+  adopted: boolean;
+}
+
+export const startDirSizeScan = (root: string, paths: string[]) =>
+  api.post('/files/dirsize/scan', { root, paths }).then((r) => r.data.data as SizeScanStart);
+
+export const dirSizeScanStatus = (job: string) =>
+  api.get('/files/dirsize/status', { params: { job } }).then((r) => r.data.data as SizeScanStatus);
+
+export const cancelDirSizeScan = (job: string) =>
+  api.post('/files/dirsize/cancel', { job }).then((r) => r.data);
 
 // ── NFC ──
 

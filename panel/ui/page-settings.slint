@@ -226,7 +226,7 @@ export component PageSettings inherits Rectangle {
         y: 214px;
         width: 560px;
         height: 16px;
-        text: "当前 " + (Theme.dark ? "深色" : "浅色") + " · 立即生效并记入 panel-theme.txt";
+        text: "当前 " + (Theme.dark ? "深色" : "浅色") + " · 立即生效并写入 settings 表";
         font-size: 8.5px;
         color: Theme.muted;
         font-family: Theme.font-body;
@@ -453,7 +453,7 @@ export component PageSettings inherits Rectangle {
         y: 386px;
         width: 570px;
         height: 12px;
-        text: "配置 panel-orientation / panel-flip / panel-theme / panel-brightness.txt · GPS 由 perseus-gps 托管";
+        text: "配置存 SQLite settings 表（display.* / network.*）· GPS 由 perseus-gps 托管";
         font-size: 8px;
         color: Theme.muted;
         font-family: Theme.font-body;
@@ -595,7 +595,7 @@ export component PageSettingsP inherits Rectangle {
         x: 0px;
         y: 252px;
         width: 508px;
-        text: "当前 " + (Theme.dark ? "深色" : "浅色") + " · 立即生效并记入 panel-theme.txt";
+        text: "当前 " + (Theme.dark ? "深色" : "浅色") + " · 立即生效并写入 settings 表";
         font-size: 8.5px;
         color: Theme.muted;
         font-family: Theme.font-body;
@@ -818,7 +818,7 @@ export component PageSettingsP inherits Rectangle {
         x: 0px;
         y: 920px;
         width: 508px;
-        text: "配置 panel-orientation / panel-flip / panel-theme / panel-brightness.txt · GPS 由 perseus-gps 托管";
+        text: "配置存 SQLite settings 表（display.* / network.*）· GPS 由 perseus-gps 托管";
         font-size: 8px;
         color: Theme.muted;
         font-family: Theme.font-body;

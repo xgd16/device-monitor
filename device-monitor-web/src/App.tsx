@@ -49,6 +49,12 @@ export default function App() {
     return 'monitor';
   });
 
+  // 终端首次进入后保持挂载：切到别的页面不销毁 PTY 会话，回来还能接着用
+  const [terminalMounted, setTerminalMounted] = useState(page === 'terminal');
+  useEffect(() => {
+    if (page === 'terminal') setTerminalMounted(true);
+  }, [page]);
+
   const [theme, setTheme] = useState<'dark' | 'light'>(() => {
     const saved = localStorage.getItem('dm-theme');
     if (saved === 'light' || saved === 'dark') return saved;
@@ -166,17 +172,18 @@ export default function App() {
         onRefreshChange={changeRefresh}
       />
 
-      {page === 'terminal' && (
-        <div className="flex-1 flex flex-col min-h-0 p-3 md:p-4">
+      {terminalMounted && (
+        <div
+          className={`flex-1 flex-col min-h-0 p-3 md:p-4 ${page === 'terminal' ? 'flex' : 'hidden'}`}
+        >
           <TerminalPanel fullPage />
         </div>
       )}
 
-      {page === 'files' && (
-        <div className="flex-1 flex flex-col min-h-0 p-3 md:p-4">
-          <FileManager fullPage />
-        </div>
-      )}
+      {/* 文件页常驻挂载：切换页面时保留已打开标签、滚动位置和未保存编辑 */}
+      <div className={`flex-1 flex-col min-h-0 p-3 md:p-4 ${page === 'files' ? 'flex' : 'hidden'}`}>
+        <FileManager fullPage active={page === 'files'} />
+      </div>
 
       {page === 'nfc' && (
         <div className="flex-1 min-h-0 overflow-y-auto">

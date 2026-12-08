@@ -184,9 +184,32 @@ export interface FileReadResponse {
   offset: number;
   total_size: number;
   read_size: number;
+  /** 是否还有未读取的内容 */
+  truncated: boolean;
   is_binary: boolean;
   content: string | null;
   encoding: string;
+}
+
+export interface DirSizeInfo {
+  size: number;
+  files: number;
+  dirs: number;
+  errors: number;
+}
+
+export interface SizeScanStatus {
+  state: 'idle' | 'running' | 'done' | 'cancelled' | 'error';
+  job?: string;
+  root?: string;
+  total?: number;
+  scanned?: number;
+  /** 已扫描到的字节数（扫描过程中实时增长） */
+  bytes?: number;
+  files?: number;
+  current?: string | null;
+  sizes?: Record<string, DirSizeInfo>;
+  errors?: string[];
 }
 
 // ── NFC ──

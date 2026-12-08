@@ -138,7 +138,11 @@ impl AlertEngine {
                     "当前 {:.1}°C (阈值 {:.0}°C)，{}",
                     data.battery.temp_celsius,
                     self.config.battery_temp_threshold,
-                    if data.battery.status == "Charging" { "充电中" } else { "未充电" },
+                    match data.battery.status.as_str() {
+                        "Charging" => "充电中",
+                        "Supplement" => "电池补压",
+                        _ => "未充电",
+                    },
                 ),
             );
             self.last_bat_temp_alert = now;

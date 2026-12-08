@@ -1,4 +1,4 @@
-//! 音量键监听：双击音量上翻转物理屏横向朝向（落盘 `rotation.txt`，面板下次启动按新朝向渲染）。
+//! 音量键监听：双击音量上翻转物理屏横向朝向（写入 settings 表，面板下次启动按新朝向渲染）。
 //!
 //! 不硬编码 event 编号：通过 `/sys/class/input/eventN/device/capabilities/key`
 //! 的 KEY 位图自动发现支持 KEY_VOLUMEUP(115) / KEY_VOLUMEDOWN(114) 的设备。
@@ -6,7 +6,7 @@
 //!
 //! 历史：单击翻页 / 双击切主题曾服务旧 DRM 直绘屏（`src/screen/`），该渲染器
 //! 2026-09-27 已删除，面板（`panel/`）的交互完全走触控，这里的翻页/主题动作
-//! 随之移除；朝向翻转保留 —— `rotation.txt` 是启动器与面板的朝向来源。
+//! 随之移除；朝向翻转保留 —— settings 表是启动器与面板的朝向来源。
 
 use std::fs::File;
 use std::io::Read;
@@ -36,7 +36,7 @@ static STARTED: AtomicBool = AtomicBool::new(false);
 ///
 /// 面板物理上是竖屏（1080×2340），仪表内容横着放，所以有且只有两个横向朝向。
 /// 手机往哪边摆就该用哪个 —— 这是**摆位事实**，不是每次开机都要重选的东西，
-/// 因此双击切换后会落盘（`rotation.txt`），由启动器在拉起面板时读取。
+/// 因此双击切换后会写 settings 表，由启动器/面板在拉起时读取。
 static ROT270: AtomicBool = AtomicBool::new(false);
 
 /// 双击音量上的判定窗口。窗口内出现第二下 = 双击（翻转朝向）。
@@ -58,7 +58,7 @@ fn toggle_rotation() {
     let next = !ROT270.load(Ordering::Relaxed);
     ROT270.store(next, Ordering::Relaxed);
     let name = if next { "rot270" } else { "rot90" };
-    match crate::store::settings::save_rotation(name) {
+    match device_monitor_settings::global().set_rotation(name) {
         Ok(()) => tracing::info!("hotkeys: KEY_VOLUMEUP 双击 → 屏幕朝向翻转为 {name}（面板下次启动生效）"),
         Err(e) => tracing::warn!("hotkeys: 屏幕朝向已翻转但保存失败: {e}"),
     }

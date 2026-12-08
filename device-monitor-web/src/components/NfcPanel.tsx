@@ -84,13 +84,13 @@ const REFRESH_MS = 2000;
 
 // ── 工具 ──
 
-/** 从 axios 错误里抽出后端 error 文案 */
+/** 从 axios / ApiError 里抽出错误文案 */
 function errText(e: unknown, fallback: string): string {
-  const msg = (e as { response?: { data?: { error?: string } } })?.response?.data?.error;
-  if (msg) return msg;
   const code = (e as { code?: string })?.code;
   if (code === 'ERR_NETWORK' || code === 'ECONNABORTED') return '无法连接后端服务';
-  return fallback;
+  if (e instanceof Error && e.message) return e.message;
+  const msg = (e as { response?: { data?: { error?: string } } })?.response?.data?.error;
+  return msg || fallback;
 }
 
 /** 十六进制规范化：允许空格/冒号/大小写，输出偶数长度的小写 hex */
@@ -775,7 +775,12 @@ export function NfcPanel() {
                 isDisabled={!canDiscover || polling || busy !== null}
                 onChange={() => toggleProtocol(p)}
               >
-                <span className="font-mono text-[11px]">{protocolLabel(p)}</span>
+                <Switch.Control>
+                  <Switch.Thumb />
+                </Switch.Control>
+                <Switch.Content>
+                  <span className="font-mono text-[11px]">{protocolLabel(p)}</span>
+                </Switch.Content>
               </Switch>
             ))}
           </div>

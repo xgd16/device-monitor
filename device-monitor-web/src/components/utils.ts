@@ -72,6 +72,11 @@ export function batteryStatusLabel(
     'is_degraded' | 'at_charge_limit' | 'effective_max_pct' | 'charge_source'
   >,
 ) {
+  // 电池补压是独立状态，优先于 at_charge_limit / 充电来源：
+  // 去抖期间 at_charge_limit 可能已经为 true，但状态仍是补压。
+  if (status === 'Supplement') {
+    return '电池补压';
+  }
   if (battery?.at_charge_limit && battery.is_degraded) {
     return `实际已满 (${battery.effective_max_pct ?? 100}%)`;
   }

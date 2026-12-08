@@ -5,15 +5,19 @@
 # 由 systemd device-monitor.service 调用（见 drop-in launcher.conf）。
 #
 # 可用环境变量：
-#   SCREEN_ROTATE=90|270        横屏旋转方向（默认 90；未显式设置时读 rotation.txt 兜底）
+#   SCREEN_ROTATE=0|90|180|270  强制旋转方向（默认按 settings 表 display.* 计算）
 #   SLINT_SCALE_FACTOR           面板缩放（默认 2 → 逻辑 1170x540）
 
 DEPLOY_DIR="$(cd "$(dirname "$0")" && pwd)"
 BIN="$DEPLOY_DIR/target/release/device-monitor-server"
 PANEL_BIN="$DEPLOY_DIR/target/release/device-monitor-panel"
+CONFIG_BIN="$DEPLOY_DIR/target/release/device-monitor-config"
 PANEL_LOG="$DEPLOY_DIR/panel.log"
 API_LOG="$DEPLOY_DIR/api.log"
 LOG_TAG="device-monitor-launcher"
+
+# settings 表与日志都按相对路径解析：固定在工作目录，避免从别处启动时读到另一套默认值。
+cd "$DEPLOY_DIR" || exit 1
 
 log() {
   echo "[$LOG_TAG] $*"
@@ -152,38 +156,20 @@ try_panel() {
 
   unbind_fbcon
   unblank_backlight
-  # 朝向：SCREEN_ROTATE 显式设置 > rotation.txt（用户持久化朝向）> 90
+  # 朝向：SCREEN_ROTATE 显式设置 > settings 表（display.rotation + orientation + flip）> 90
   rotate="${SCREEN_ROTATE:-}"
-  if [ -z "$rotate" ] && [ -r "$DEPLOY_DIR/rotation.txt" ]; then
-    rotate=$(tr -dc '0-9' < "$DEPLOY_DIR/rotation.txt" 2>/dev/null)
+  if [ -z "$rotate" ]; then
+    if [ -x "$CONFIG_BIN" ]; then
+      rotate=$("$CONFIG_BIN" effective-rotation 2>/dev/null)
+      [ -n "$rotate" ] || log "警告: $CONFIG_BIN effective-rotation 失败，旋转回落 90"
+    else
+      log "警告: 未找到 $CONFIG_BIN，旋转回落 90（请先 cargo build --release）"
+    fi
   fi
   case "$rotate" in
-    90 | 270) ;;
+    0 | 90 | 180 | 270) ;;
     *) rotate=90 ;;
   esac
-  # 竖屏模式由面板设置页手动选择并持久化（panel-orientation.txt：portrait/landscape）：
-  # 竖屏旋转 = 横屏朝向减 90°（90→0 / 270→180），触摸矩阵随实际旋转联动。
-  # 0 才是手机原生竖屏；用 180 会把画面整个倒过来。
-  _mode=""
-  if [ -r "$DEPLOY_DIR/panel-orientation.txt" ]; then
-    _pref=$(tr -d ' \t\n' < "$DEPLOY_DIR/panel-orientation.txt" 2>/dev/null)
-    case "$_pref" in portrait | landscape) _mode=$_pref ;; esac
-  fi
-  if [ "$_mode" = portrait ]; then
-    case "$rotate" in
-      90) rotate=0 ;;
-      *) rotate=180 ;;
-    esac
-  fi
-  # 屏幕反转（panel-flip.txt = 1）：在当前朝向上再翻 180°（0↔180 / 90↔270）
-  if [ -r "$DEPLOY_DIR/panel-flip.txt" ] && [ "$(tr -d ' \t\n' < "$DEPLOY_DIR/panel-flip.txt")" = "1" ]; then
-    case "$rotate" in
-      0) rotate=180 ;;
-      180) rotate=0 ;;
-      90) rotate=270 ;;
-      *) rotate=90 ;;
-    esac
-  fi
   # 触摸坐标修正必须与朝向一致，否则触摸整体反 180°（见函数注释）
   sync_touch_matrix "$rotate"
 

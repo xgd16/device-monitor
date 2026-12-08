@@ -484,7 +484,7 @@ pub fn set_bluetooth_power(enabled: bool) -> Result<(), String> {
             run_command(&bluetoothctl_cmd(), &["power", "off"], 10)?;
             let _ = run_command(&rfkill_cmd(), &["block", "bluetooth"], 5);
         }
-        write_switch_state(BLUETOOTH_STATE_FILE, enabled);
+        write_switch_state(BLUETOOTH_STATE_KEY, enabled);
         return Ok(());
     }
 
@@ -498,7 +498,7 @@ pub fn set_bluetooth_power(enabled: bool) -> Result<(), String> {
         let _ = run_command(&hciconfig_cmd(), &["hci0", "down"], 8);
         run_command(&rfkill_cmd(), &["block", "bluetooth"], 5)?;
     }
-    write_switch_state(BLUETOOTH_STATE_FILE, enabled);
+    write_switch_state(BLUETOOTH_STATE_KEY, enabled);
     Ok(())
 }
 
@@ -536,28 +536,24 @@ fn freq_to_channel_band(freq_mhz: u64) -> (u32, String) {
 //     与 bootmac 之间没有顺序保证，可能把已关闭的适配器又打开。
 // 因此统一落盘一份状态，由设备监控服务在每次开机后恢复一次（/run 标记去重）。
 
-const GPS_STATE_FILE: &str = "panel-gps.txt";
-const BLUETOOTH_STATE_FILE: &str = "panel-bluetooth.txt";
+const GPS_STATE_KEY: &str = device_monitor_settings::KEY_GPS_ENABLED;
+const BLUETOOTH_STATE_KEY: &str = device_monitor_settings::KEY_BLUETOOTH_ENABLED;
 /// /run 是 tmpfs：重启即清空，用来保证「每次开机只恢复一次」。
 const WIRELESS_RESTORE_MARKER: &str = "/run/device-monitor/wireless-restored";
 
-fn write_switch_state(path: &str, on: bool) {
-    let _ = fs::write(path, if on { "1\n" } else { "0\n" });
+fn write_switch_state(key: &str, on: bool) {
+    let _ = device_monitor_settings::global().set_bool(key, on);
 }
 
-fn read_switch_state(path: &str) -> Option<bool> {
-    match fs::read_to_string(path).ok()?.trim() {
-        "1" => Some(true),
-        "0" => Some(false),
-        _ => None,
-    }
+fn read_switch_state(key: &str) -> Option<bool> {
+    device_monitor_settings::global().get_bool(key)
 }
 
 /// 开机恢复上次关机前的 GPS / 蓝牙开关状态。
 ///
 /// 只在开机后的第一次服务启动执行（`/run` 标记），普通 `systemctl restart`
-/// 不会把用户在别处改过的状态拽回去。状态文件缺失（升级后第一次启动）时先把
-/// 当前实际状态固化成基线，这样从本次开机起就开始记忆。
+/// 不会把用户在别处改过的状态拽回去。数据库里还没有状态（升级后第一次启动）时
+/// 先把当前实际状态固化成基线，这样从本次开机起就开始记忆。
 pub fn restore_wireless_state_once() {
     let marker = Path::new(WIRELESS_RESTORE_MARKER);
     if marker.exists() {
@@ -572,14 +568,14 @@ pub fn restore_wireless_state_once() {
     // 先落标记再执行：执行途中服务被重启也不会重复下发
     let _ = fs::write(marker, b"");
 
-    let gps = read_switch_state(GPS_STATE_FILE).unwrap_or_else(|| {
+    let gps = read_switch_state(GPS_STATE_KEY).unwrap_or_else(|| {
         let cur = unit_active("perseus-gps");
-        write_switch_state(GPS_STATE_FILE, cur);
+        write_switch_state(GPS_STATE_KEY, cur);
         cur
     });
-    let bt = read_switch_state(BLUETOOTH_STATE_FILE).unwrap_or_else(|| {
+    let bt = read_switch_state(BLUETOOTH_STATE_KEY).unwrap_or_else(|| {
         let cur = get_bluetooth_info().powered;
-        write_switch_state(BLUETOOTH_STATE_FILE, cur);
+        write_switch_state(BLUETOOTH_STATE_KEY, cur);
         cur
     });
 
@@ -699,7 +695,7 @@ pub fn set_gps_enabled(enabled: bool) -> Result<(), String> {
         }
         let _ = run_command("systemctl", &["disable", "perseus-gps"], 10);
     }
-    write_switch_state(GPS_STATE_FILE, enabled);
+    write_switch_state(GPS_STATE_KEY, enabled);
     Ok(())
 }
 

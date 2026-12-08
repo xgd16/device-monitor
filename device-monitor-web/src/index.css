@@ -545,6 +545,27 @@ body::after {
   border-color: var(--accent);
 }
 
+/* 文件管理器：搜索框 / 地址栏编辑框
+   .dm-input 的源码顺序在 Tailwind 工具类之后，会盖掉 pl-7 / w-40 / text-xs，
+   所以这里用专用类固定尺寸，避免搜索文字压到图标上。 */
+.dm-search-input {
+  height: 2rem;
+  padding: 0.25rem 0.75rem 0.25rem 1.75rem;
+  font-size: 0.75rem;
+}
+.dm-path-input {
+  height: 2.25rem;
+  padding: 0.25rem 0.75rem;
+  font-size: 0.75rem;
+}
+.dm-path-scroll {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.dm-path-scroll::-webkit-scrollbar {
+  display: none;
+}
+
 .dm-table-head {
   background: var(--dm-layer-1);
 }
@@ -616,6 +637,44 @@ body::after {
   margin: 0;
   overflow-x: auto;
 }
+.dm-code-preview {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  margin: 0;
+}
+.dm-code-preview .dm-code-editor {
+  flex: 1;
+  min-height: 0;
+}
+.dm-code-preview .dm-codemirror,
+.dm-code-preview .dm-codemirror .cm-theme,
+.dm-code-preview .cm-editor {
+  height: 100%;
+}
+.dm-code-preview .cm-editor {
+  font-size: 0.8125rem;
+}
+.dm-code-preview .cm-editor.cm-focused {
+  outline: none;
+}
+.dm-code-preview .cm-scroller {
+  font-family: var(--dm-font-mono);
+  line-height: 1.55;
+}
+.dm-code-preview .cm-content {
+  padding: 0.75rem 0;
+}
+.dm-code-preview .cm-line {
+  padding-left: 0.5rem;
+}
+.dm-code-preview .cm-gutters {
+  background: var(--dm-layer-1);
+  border-right: 1px solid var(--dm-hair-soft);
+}
+.dm-code-preview .cm-lineNumbers .cm-gutterElement {
+  padding: 0 0.6rem 0 0.75rem;
+}
 .dm-markdown .dm-md-code-block,
 .dm-code-preview {
   margin: 0.75em 0;
@@ -624,7 +683,8 @@ body::after {
   overflow: hidden;
   background: var(--dm-layer-0);
 }
-.dm-markdown .dm-md-code-toolbar {
+.dm-markdown .dm-md-code-toolbar,
+.dm-code-preview .dm-md-code-toolbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -778,7 +838,8 @@ body::after {
   background: #12151a;
   border-color: var(--dm-hair);
 }
-[data-theme='dark'] .dm-markdown .dm-md-code-toolbar {
+[data-theme='dark'] .dm-markdown .dm-md-code-toolbar,
+[data-theme='dark'] .dm-code-preview .dm-md-code-toolbar {
   background: #191d23;
   border-color: var(--dm-hair-soft);
 }
@@ -793,4 +854,37 @@ body::after {
 }
 [data-theme='dark'] .dm-markdown tbody tr:nth-child(even) td {
   background: oklch(1 0 0 / 0.02);
+}
+
+/* ══ 文件管理分栏 / 多标签预览 ═════════════════════════════════════════════ */
+.dm-split-list {
+  transition: width 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+@keyframes dm-pane-in {
+  from {
+    opacity: 0;
+    transform: translateX(28px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+.dm-pane-in {
+  animation: dm-pane-in 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.dm-tab-scroll {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.dm-tab-scroll::-webkit-scrollbar {
+  display: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .dm-split-list {
+    transition: none;
+  }
+  .dm-pane-in {
+    animation: none;
+  }
 }

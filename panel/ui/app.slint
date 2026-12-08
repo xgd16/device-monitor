@@ -3,7 +3,7 @@
 // 竖屏模式是进程常量（Ui.portrait，由 Rust 侧启动时决定），切换 = 面板重启换向。
 import { Theme } from "theme.slint";
 import { Sys, Clk, Ui, Wifi } from "data.slint";
-import { LiveDot, Mono, Tick } from "widgets.slint";
+import { LiveDot, Mono, Tick, WifiSignal } from "widgets.slint";
 import { PageSystem } from "page-system.slint";
 import { PageToken } from "page-token.slint";
 import { PageClock } from "page-clock.slint";
@@ -291,6 +291,13 @@ export component App inherits Window {
                     easing: ease-out;
                 }
             }
+            // 顶栏右侧状态簇：WiFi 强度 + 时钟（手机式：图标贴着时间左侧）
+            WifiSignal {
+                x: 922px;
+                y: 20px;
+                dbm: Sys.wifi-signal;
+                on: Sys.wifi-ok;
+            }
             Mono {
                 x: 960px;
                 y: 4px;
@@ -564,10 +571,17 @@ export component App inherits Window {
                 color: Theme.muted;
                 overflow: elide;
             }
-            Mono {
+            // 顶栏右侧状态簇：WiFi 强度 + 时钟（图标在时间左侧；时钟框左移让位）
+            WifiSignal {
                 x: 330px;
+                y: 16px;
+                dbm: Sys.wifi-signal;
+                on: Sys.wifi-ok;
+            }
+            Mono {
+                x: 358px;
                 y: 8px;
-                width: 192px;
+                width: 164px;
                 height: 40px;
                 text: Clk.hh + ":" + Clk.mm + ":" + Clk.ss;
                 font-size: 30px;
@@ -577,9 +591,9 @@ export component App inherits Window {
                 vertical-alignment: TextVerticalAlignment.center;
             }
             Text {
-                x: 330px;
+                x: 358px;
                 y: 49px;
-                width: 192px;
+                width: 164px;
                 text: Clk.date-line;
                 font-size: 9px;
                 color: Theme.muted;

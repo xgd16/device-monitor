@@ -14,6 +14,7 @@ mod ws;
 
 use axum::{
     Router,
+    extract::DefaultBodyLimit,
     routing::{delete, get, post, put},
 };
 use std::net::SocketAddr;
@@ -34,7 +35,7 @@ pub struct AppState {
     /// 最新一次系统概览的 watch 接收端（WebSocket 推送用）
     pub latest: watch::Receiver<collector::SystemOverview>,
     /// 界面刷新间隔（秒）：即采集心跳，WS 推送与物理屏面板数据随之变化。
-    /// Web 端可调（1/3/5/10），持久化在 refresh_secs.txt。
+    /// Web 端可调（1/3/5/10），持久化在 SQLite settings 表。
     pub refresh_secs: Arc<AtomicU64>,
 }
 
@@ -42,6 +43,12 @@ pub struct AppState {
 async fn main() {
     // 日志：默认 info 级别，可通过 RUST_LOG 环境变量调整
     fmt().with_env_filter(EnvFilter::from_default_env().add_directive("info".parse().unwrap())).init();
+
+    // ── 设置库（settings 表）──
+    // 必须在采集、开机状态恢复、数据库初始化之前：这些路径都会读设置。
+    // 首次启动时还会把旧的 refresh_secs.txt / panel-*.txt / battery_*.txt 迁移进来并删除。
+    let db_path = device_monitor_settings::db_path();
+    device_monitor_settings::init(&db_path).unwrap_or_else(|e| panic!("Failed to init settings: {e}"));
 
     // 无线充电（IDT）驱动不发 udev 事件，只能轮询：提前起采样线程，
     // 保证首帧概览与面板就有可信的三态（API 侧也会懒启动兜底）。
@@ -52,14 +59,14 @@ async fn main() {
     std::thread::spawn(collector::network::restore_wireless_state_once);
 
     // ── 初始化存储与告警 ──
-    let db = Arc::new(store::Database::new("device_monitor.db").expect("Failed to init database"));
+    let db = Arc::new(store::Database::new(&db_path).expect("Failed to init database"));
     let alert_engine = Arc::new(RwLock::new(alert::AlertEngine::new(db.clone())));
 
     // watch channel：后台采集任务 send，API/WebSocket receive
     let initial = collector::collect_system_overview();
     let (tx, rx) = watch::channel(initial);
 
-    let refresh_secs = Arc::new(AtomicU64::new(store::settings::load_refresh_secs()));
+    let refresh_secs = Arc::new(AtomicU64::new(device_monitor_settings::global().refresh_secs()));
     let state = AppState {
         db: db.clone(),
         alert_engine: alert_engine.clone(),
@@ -69,7 +76,7 @@ async fn main() {
 
     // ── 启动电源键 / 音量键监听 ──
     // 电源键：单击熄/亮屏、双击手电筒（与 Web 端硬件接口共享同一状态）。
-    // 音量键：双击音量上翻转物理屏朝向并落盘 rotation.txt，面板下次启动按新值渲染。
+    // 音量键：双击音量上翻转物理屏朝向并写 settings 表，面板下次启动按新值渲染。
     collector::power_key::start_listener();
     collector::hotkeys::start_listener();
     // 熄屏状态可能早于服务启动：先按背光同步一次触摸屏抑制，
@@ -79,7 +86,7 @@ async fn main() {
     }
     // 朝向状态与落盘对齐：Web 端 /api/system/rotation 展示与双击翻转都依赖它；
     // 不初始化会出现「展示 rot90 而实际 rot270」以及第一次双击写回原值的假失灵。
-    crate::collector::hotkeys::set_rot270(store::settings::load_rotation().as_deref() == Some("rot270"));
+    crate::collector::hotkeys::set_rot270(device_monitor_settings::global().rot270());
 
     // ── 后台采集任务 ──
     let db_bg = db.clone();
@@ -90,7 +97,7 @@ async fn main() {
     tracing::info!(
         "实时刷新：每 {} 秒采集（WS 推送与物理屏面板跟随，可选 {:?} 秒）",
         refresh_bg.load(Ordering::Relaxed),
-        store::settings::REFRESH_CHOICES
+        device_monitor_settings::REFRESH_CHOICES
     );
     tracing::info!(
         "历史数据：每 {} 秒落库，保留 {} 天",
@@ -265,15 +272,22 @@ async fn main() {
         .route("/files/stat", get(api::files::stat_file))
         .route("/files/read", get(api::files::read_file))
         .route("/files/write", put(api::files::write_file))
-        .route("/files/upload", post(api::files::upload_file))
+        .route(
+            "/files/upload",
+            post(api::files::upload_file).layer(DefaultBodyLimit::max(api::files::MAX_UPLOAD_BYTES)),
+        )
         .route("/files/download", get(api::files::download_file))
+        .route("/files/thumb", get(api::files::thumb_file))
         .route("/files/mkdir", post(api::files::mkdir))
         .route("/files/rename", post(api::files::rename_file))
         .route("/files/move", post(api::files::move_file))
         .route("/files/copy", post(api::files::copy_file))
         .route("/files/delete", delete(api::files::delete_file))
         .route("/files/compress", post(api::files::compress_files))
-        .route("/files/extract", post(api::files::extract_files));
+        .route("/files/extract", post(api::files::extract_files))
+        .route("/files/dirsize/scan", post(api::files::start_size_scan))
+        .route("/files/dirsize/status", get(api::files::size_scan_status))
+        .route("/files/dirsize/cancel", post(api::files::cancel_size_scan));
 
     // ── 组装路由：API + WebSocket + 静态前端 ──
     let app = Router::new()

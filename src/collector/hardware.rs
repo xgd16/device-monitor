@@ -777,17 +777,15 @@ pub fn set_touch_inhibited(inhibit: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// 熄屏自动 suspend 偏好：panel-suspend.txt = "0" 关闭（缺省开启）。
-const SUSPEND_PREF_FILE: &str = "panel-suspend.txt";
 /// 熄屏后延迟多久进入 suspend（给面板停渲染/触摸 grab 留时间）。
 const SUSPEND_DELAY: Duration = Duration::from_secs(3);
 /// 每次熄屏递增；亮屏或再次熄屏会让旧的延迟任务失效。
 static SUSPEND_GEN: AtomicU64 = AtomicU64::new(0);
 
 fn suspend_enabled() -> bool {
-    // 默认关闭：panel-suspend.txt = "1" 才启用。缺省开启曾在面板二进制缺失时
-    // 把设备留在“黑屏 + suspend”状态，改为显式 opt-in 更安全。
-    fs::read_to_string(SUSPEND_PREF_FILE).map(|s| s.trim() == "1").unwrap_or(false)
+    // 默认关闭：settings 里 power.suspend_on_screen_off = 1 才启用。缺省开启曾在
+    // 面板二进制缺失时把设备留在“黑屏 + suspend”状态，改为显式 opt-in 更安全。
+    device_monitor_settings::global().suspend_on_screen_off()
 }
 
 fn cancel_suspend() {
@@ -995,11 +993,22 @@ pub fn set_charge_current_max(microamps: u32) -> Result<u32, String> {
         return Err("仅供电模式下无法设置充电电流，请先切换为正常充电".into());
     }
     let capped = cap_charge_current(microamps, &state.charge_source)?;
-    write_sysfs(CHARGER_CURRENT_MAX, &capped.to_string())?;
+    // 0 = 不限流。**不能直接把 0 写进 current_max**：qcom_smbx 会把它当成
+    // USBIN 输入限流 0，充电器完全不供电，手机改吃电池（实测 -770mA）。
+    // 写当前来源的硬件上限，让 AICL 自己回落到充电器实际能给的电流。
+    let write_ua = if capped == 0 {
+        match state.charge_source.as_str() {
+            "wireless" => WIRELESS_MAX_UA,
+            _ => WIRED_MAX_UA,
+        }
+    } else {
+        capped
+    };
+    write_sysfs(CHARGER_CURRENT_MAX, &write_ua.to_string())?;
     TARGET_CHARGE_CURRENT_UA.store(capped, Ordering::Relaxed);
     let actual: u32 = read_sysfs(CHARGER_CURRENT_MAX).parse().unwrap_or(0);
     // 未接入充电器时驱动可能读回 0，返回写入值供前端展示
-    Ok(if actual == 0 && capped > 0 { capped } else { actual })
+    Ok(if actual == 0 && write_ua > 0 { write_ua } else { actual })
 }
 
 /// 设置充电模式：`power_only` = 仅供电不充电，`normal` = 正常充电。

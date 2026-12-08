@@ -1,0 +1,12 @@
+[package]
+name = "device-monitor-settings"
+version = "0.1.0"
+edition = "2024"
+description = "device-monitor 的 SQLite settings 表：运行时设置与少量持久状态"
+
+[dependencies]
+rusqlite = { version = "0.40", features = ["bundled"] }
+
+[[bin]]
+name = "device-monitor-config"
+path = "src/main.rs"

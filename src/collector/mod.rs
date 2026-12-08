@@ -115,6 +115,7 @@ pub struct ThermalZone {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BatteryInfo {
     pub capacity: u8,
+    /// `Charging` / `Supplement`（电池补压）/ `Full` / `Not charging` / `Discharging`
     pub status: String,
     /// 充电来源三态：`wired`（USB）/ `wireless` / `none`，USB 优先
     #[serde(default)]
