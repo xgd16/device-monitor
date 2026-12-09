@@ -24,6 +24,7 @@ use slint::{ModelRc, VecModel, Weak};
 
 slint::include_modules!();
 
+mod vpn;
 mod wifi;
 
 // ── 与页面约定固定的几何常量（改 .slint 必须同步）──
@@ -504,6 +505,13 @@ fn main() {
         app.global::<Wifi>().invoke_open_wifi();
     }
 
+    // VPN 行 → 代理节点弹窗：运行模式 + 节点列表（demo 下用合成列表）
+    vpn::init(&app, weak.clone(), demo);
+    // 预览辅助：`--demo --vpn` 直接打开代理弹窗（真机上无效果）
+    if demo && std::env::args().any(|a| a == "--vpn") {
+        app.global::<Vpn>().invoke_open_vpn();
+    }
+
     if demo {
         spawn_demo(weak.clone());
     } else {
@@ -713,7 +721,7 @@ fn fmt_uptime(secs: i64) -> String {
 }
 
 /// 复用 TUI 已验证的代理名清洗：国旗 emoji → ISO 码、去变体选择符与「网址:」段。
-fn clean_proxy(name: &str) -> String {
+pub(crate) fn clean_proxy(name: &str) -> String {
     let mut out = String::new();
     let mut chars = name.chars().peekable();
     while let Some(c) = chars.next() {

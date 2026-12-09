@@ -4,7 +4,7 @@
 //! 覆盖。仅依赖标准库，避免给 5 秒采集循环引入额外异步运行时复杂度。
 
 use super::MihomoInfo;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::io::{Read, Write};
 use std::net::TcpStream;
@@ -17,11 +17,16 @@ pub fn subscription_last_update() -> i64 {
     std::fs::read_to_string(SUBSCRIPTION_LAST_UPDATE_PATH).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0)
 }
 
-pub fn collect() -> MihomoInfo {
-    let controller = std::env::var("MIHOMO_CONTROLLER")
+/// 外部控制器地址（`MIHOMO_CONTROLLER` 可覆盖；去掉尾部斜杠）。
+fn controller_url() -> String {
+    std::env::var("MIHOMO_CONTROLLER")
         .unwrap_or_else(|_| DEFAULT_CONTROLLER.to_string())
         .trim_end_matches('/')
-        .to_string();
+        .to_string()
+}
+
+pub fn collect() -> MihomoInfo {
+    let controller = controller_url();
 
     match collect_inner(&controller) {
         Ok(mut info) => {
@@ -234,36 +239,211 @@ fn connect_with_timeout(host: &str, port: u16, budget: Duration) -> Result<TcpSt
     Err(format!("connect mihomo {}:{} failed: {}", host, port, last_err))
 }
 
-fn get_json(controller: &str, path: &str) -> Result<Value, String> {
+/// 发一个 HTTP 请求到 mihomo 控制器，返回 2xx 的响应体（204 时为空串）。
+///
+/// 与采集共用同一套超时 TCP：**绝不用无超时的 connect**（见 connect_with_timeout）。
+fn request(controller: &str, method: &str, path: &str, body: Option<&str>) -> Result<String, String> {
     let (host, port, base_path) = parse_http_url(controller)?;
     let full_path = if base_path == "/" { path.to_string() } else { format!("{}{}", base_path, path) };
-    let mut stream = connect_with_timeout(&host, port, Duration::from_millis(900))?;
-    stream.set_read_timeout(Some(Duration::from_millis(900))).map_err(|e| format!("set read timeout failed: {}", e))?;
+    let mut stream = connect_with_timeout(&host, port, Duration::from_millis(1200))?;
     stream
-        .set_write_timeout(Some(Duration::from_millis(900)))
+        .set_read_timeout(Some(Duration::from_millis(1200)))
+        .map_err(|e| format!("set read timeout failed: {}", e))?;
+    stream
+        .set_write_timeout(Some(Duration::from_millis(1200)))
         .map_err(|e| format!("set write timeout failed: {}", e))?;
 
-    let req = format!(
-        "GET {} HTTP/1.1\r\nHost: {}\r\nAccept: application/json\r\nConnection: close\r\n\r\n",
-        full_path, host
+    let mut req = format!(
+        "{} {} HTTP/1.1\r\nHost: {}\r\nAccept: application/json\r\nConnection: close\r\n",
+        method, full_path, host
     );
-    stream.write_all(req.as_bytes()).map_err(|e| format!("request mihomo {} failed: {}", path, e))?;
+    if let Some(body) = body {
+        req.push_str("Content-Type: application/json\r\n");
+        req.push_str(&format!("Content-Length: {}\r\n", body.len()));
+    }
+    req.push_str("\r\n");
+    if let Some(body) = body {
+        req.push_str(body);
+    }
+    stream.write_all(req.as_bytes()).map_err(|e| format!("request mihomo {} {} failed: {}", method, path, e))?;
 
     let mut resp = String::new();
     stream.read_to_string(&mut resp).map_err(|e| format!("read mihomo {} failed: {}", path, e))?;
 
     let (head, body) = resp.split_once("\r\n\r\n").ok_or_else(|| format!("invalid mihomo response for {}", path))?;
-    if !head.starts_with("HTTP/1.1 200") && !head.starts_with("HTTP/1.0 200") {
-        return Err(format!("mihomo {} returned {}", path, head.lines().next().unwrap_or("")));
+    let status = head.lines().next().unwrap_or("");
+    let code = status.split_whitespace().nth(1).and_then(|s| s.parse::<u16>().ok()).unwrap_or(0);
+    if !(200..300).contains(&code) {
+        let detail = serde_json::from_str::<Value>(body)
+            .ok()
+            .and_then(|v| v.get("message").and_then(Value::as_str).map(str::to_string))
+            .unwrap_or_else(|| body.trim().chars().take(160).collect());
+        return Err(format!("mihomo {} {} 返回 {} {}", method, path, code, detail));
     }
 
-    let body = if head.to_ascii_lowercase().contains("transfer-encoding: chunked") {
-        decode_chunked_body(body)?
+    if head.to_ascii_lowercase().contains("transfer-encoding: chunked") {
+        decode_chunked_body(body)
     } else {
-        body.to_string()
-    };
+        Ok(body.to_string())
+    }
+}
 
+fn get_json(controller: &str, path: &str) -> Result<Value, String> {
+    let body = request(controller, "GET", path, None)?;
     serde_json::from_str(&body).map_err(|e| format!("parse mihomo {} failed: {}", path, e))
+}
+
+/// 弹窗数据：当前模式、规则实际使用的顶层组、当前选择与组内全部可选成员。
+pub fn options() -> Result<Value, String> {
+    let controller = controller_url();
+    let configs = get_json(&controller, "/configs")?;
+    let mode = str_field(&configs, "mode");
+    if mode == "direct" {
+        return Ok(direct_options_payload(&mode));
+    }
+
+    let proxies = get_json(&controller, "/proxies")?;
+    let proxy_map = proxies
+        .get("proxies")
+        .and_then(Value::as_object)
+        .ok_or_else(|| "mihomo /proxies missing proxies".to_string())?;
+    Ok(options_payload(proxy_map, &mode))
+}
+
+fn direct_options_payload(mode: &str) -> Value {
+    json!({
+        "mode": mode,
+        "group": "",
+        "group_type": "",
+        "current": "",
+        "selection": "直连",
+        "active_proxy": "DIRECT",
+        "options": [],
+    })
+}
+
+/// 从任意代理/策略组沿 `now` 走到最终叶子；空组返回空串。
+fn leaf_of(proxy_map: &serde_json::Map<String, Value>, start: &str) -> String {
+    let mut current = start.to_string();
+    let mut seen = HashSet::new();
+    loop {
+        if !seen.insert(current.clone()) {
+            return current;
+        }
+        let Some(proxy) = proxy_map.get(&current) else {
+            return current;
+        };
+        if !is_group(proxy) {
+            return current;
+        }
+        let Some(now) = proxy.get("now").and_then(Value::as_str).filter(|s| !s.is_empty()) else {
+            return String::new();
+        };
+        current = now.to_string();
+    }
+}
+
+fn options_payload(proxy_map: &serde_json::Map<String, Value>, mode: &str) -> Value {
+    let path = resolve_active_proxy(proxy_map, mode);
+    let group_name = path.root_group;
+    let group = proxy_map.get(&group_name);
+    let group_type = group.map(|g| str_field(g, "type")).unwrap_or_default();
+    let current = group.map(|g| str_field(g, "now")).unwrap_or_default();
+
+    let options: Vec<Value> = group
+        .and_then(|g| g.get("all"))
+        .and_then(Value::as_array)
+        .map(|all| {
+            all.iter()
+                .filter_map(Value::as_str)
+                .map(|name| {
+                    let proxy = proxy_map.get(name);
+                    let kind = proxy.map(|p| str_field(p, "type")).unwrap_or_default();
+                    let is_group = proxy.is_some_and(is_group);
+                    let now =
+                        if is_group { proxy.map(|p| str_field(p, "now")).unwrap_or_default() } else { String::new() };
+                    // 策略组可能嵌套（Proxy → 自动选择 → 节点），列表副文案要显示最终叶子
+                    let leaf = if is_group { leaf_of(proxy_map, name) } else { name.to_string() };
+                    json!({
+                        "name": name,
+                        "type": kind,
+                        "group": is_group,
+                        "now": now,
+                        "leaf": leaf,
+                        "current": name == current.as_str(),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    json!({
+        "mode": mode,
+        "group": group_name,
+        "group_type": group_type,
+        "current": current,
+        "selection": path.selection_label,
+        "active_proxy": path.active_proxy,
+        "options": options,
+    })
+}
+
+/// 切换运行模式（rule / global / direct），对应 mihomo `PATCH /configs`。
+pub fn set_mode(mode: &str) -> Result<(), String> {
+    if !matches!(mode, "rule" | "global" | "direct") {
+        return Err(format!("不支持的运行模式: {mode}"));
+    }
+    let controller = controller_url();
+    let body = json!({ "mode": mode }).to_string();
+    request(&controller, "PATCH", "/configs", Some(&body)).map(|_| ())
+}
+
+/// 在指定策略组里选节点，对应 mihomo `PUT /proxies/{group}`。
+///
+/// 先读 `/proxies` 校验 group 是策略组且 name 在组内，避免把任意名字写进控制器。
+pub fn select_proxy(group: &str, name: &str) -> Result<(), String> {
+    if group.trim().is_empty() || name.trim().is_empty() {
+        return Err("group / name 不能为空".to_string());
+    }
+    let controller = controller_url();
+    let proxies = get_json(&controller, "/proxies")?;
+    let proxy_map = proxies
+        .get("proxies")
+        .and_then(Value::as_object)
+        .ok_or_else(|| "mihomo /proxies missing proxies".to_string())?;
+
+    let group_proxy = proxy_map.get(group).ok_or_else(|| format!("策略组不存在: {group}"))?;
+    if !is_group(group_proxy) {
+        return Err(format!("{group} 不是策略组"));
+    }
+    let in_group = group_proxy
+        .get("all")
+        .and_then(Value::as_array)
+        .is_some_and(|all| all.iter().any(|v| v.as_str() == Some(name)));
+    if !in_group {
+        return Err(format!("节点不在策略组 {group} 中: {name}"));
+    }
+
+    let body = json!({ "name": name }).to_string();
+    request(
+        &controller,
+        "PUT",
+        &format!("/proxies/{}", encode_path_segment(group)),
+        Some(&body),
+    )
+    .map(|_| ())
+}
+
+/// 策略组名可能含中文/emoji/空格，作为 URL 路径段必须逐字节百分号编码。
+fn encode_path_segment(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for byte in value.as_bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(*byte as char),
+            _ => out.push_str(&format!("%{:02X}", byte)),
+        }
+    }
+    out
 }
 
 fn decode_chunked_body(body: &str) -> Result<String, String> {
@@ -399,5 +579,65 @@ mod tests {
         assert_eq!(path.selection, "direct");
         assert_eq!(path.selection_label, "直连");
         assert!(path.proxy_chain.is_empty());
+    }
+
+    #[test]
+    fn options_list_matches_root_group() {
+        let payload = options_payload(&demo_map(), "rule");
+        assert_eq!(payload["mode"].as_str(), Some("rule"));
+        assert_eq!(payload["group"].as_str(), Some("Proxy"));
+        assert_eq!(payload["current"].as_str(), Some("HK"));
+        assert_eq!(payload["selection"].as_str(), Some("手动选择"));
+
+        let opts = payload["options"].as_array().unwrap();
+        assert_eq!(opts.len(), 4, "Proxy 的 4 个成员都要列出");
+        let auto = opts.iter().find(|o| o["name"].as_str() == Some("自动选择")).unwrap();
+        assert_eq!(auto["group"].as_bool(), Some(true));
+        assert_eq!(auto["now"].as_str(), Some("SG1"));
+        assert_eq!(auto["leaf"].as_str(), Some("SG1"));
+        assert_eq!(auto["current"].as_bool(), Some(false));
+        let hk = opts.iter().find(|o| o["name"].as_str() == Some("HK")).unwrap();
+        assert_eq!(hk["current"].as_bool(), Some(true));
+        assert_eq!(hk["group"].as_bool(), Some(false));
+        assert_eq!(hk["leaf"].as_str(), Some("HK"));
+    }
+
+    #[test]
+    fn nested_group_leaf_follows_full_chain() {
+        let mut map = demo_map();
+        map.get_mut("Proxy").unwrap()["now"] = json!("自动选择");
+
+        // GLOBAL 的成员里包含 Proxy；策略组行必须显示 Proxy 的最终叶子 SG1
+        let payload = options_payload(&map, "global");
+        let proxy =
+            payload["options"].as_array().unwrap().iter().find(|o| o["name"].as_str() == Some("Proxy")).unwrap();
+        assert_eq!(proxy["now"].as_str(), Some("自动选择"));
+        assert_eq!(proxy["leaf"].as_str(), Some("SG1"));
+    }
+
+    #[test]
+    fn options_follow_selected_auto_group() {
+        let mut map = demo_map();
+        map.get_mut("Proxy").unwrap()["now"] = json!("自动选择");
+
+        let payload = options_payload(&map, "rule");
+        assert_eq!(payload["current"].as_str(), Some("自动选择"));
+        assert_eq!(payload["selection"].as_str(), Some("自动选择"));
+        let auto =
+            payload["options"].as_array().unwrap().iter().find(|o| o["name"].as_str() == Some("自动选择")).unwrap();
+        assert_eq!(auto["current"].as_bool(), Some(true));
+    }
+
+    #[test]
+    fn path_segment_encoding_survives_chinese_and_spaces() {
+        assert_eq!(encode_path_segment("Proxy"), "Proxy");
+        assert_eq!(encode_path_segment("节点 选择"), "%E8%8A%82%E7%82%B9%20%E9%80%89%E6%8B%A9");
+        assert_eq!(encode_path_segment("A/B"), "A%2FB");
+    }
+
+    #[test]
+    fn rejects_unknown_mode_before_network() {
+        let err = set_mode("turbo").unwrap_err();
+        assert!(err.contains("不支持"), "{err}");
     }
 }

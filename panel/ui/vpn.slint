@@ -1,0 +1,480 @@
+// 代理节点弹窗（点物理屏 VPN 行打开；全屏覆盖层）。
+//
+// 设计：把「运行模式 + 节点列表」当成一块台面仪表的控制面板，而不是手机菜单：
+//   · 顶部主墨短条 + mono 小标题 + 右侧方形关闭键，延续 PowerDialog 的方角语汇；
+//   · 运行模式 = 三段式选择器，选中态是底部 3px 主墨线（与页签/设置页一致），不做实底胶囊；
+//   · 列表行发丝线分隔，当前项左侧 3px 主墨条 + 行底强调，策略组行右侧显示「策略组 · 当前叶子」；
+//   · 所有触控目标 ≥ 40px，列表用 ListView 原生惯性滚动 + 右侧 2px 自绘滚动指示；
+//   · 点击空白 / 关闭键退回，点节点立即切换（成功即收起，底层 VPN 行下一次 overview 自动校正）。
+//
+// 几何：横竖屏共用一套顶部节奏（标题/模式/列表头），只有面板宽高和行高随 Ui.portrait 切换。
+import { Theme } from "theme.slint";
+import { Ui, Vpn } from "data.slint";
+import { ListView } from "std-widgets.slint";
+
+// 运行模式分段按钮：选中 = 底部主墨线，不用实底块。
+component VpnModeSeg inherits Rectangle {
+    in property <string> label;
+    in property <bool> selected;
+    callback pick();
+
+    background: transparent;
+    Text {
+        x: 0px;
+        y: Theme.text-nudge;
+        width: 100%;
+        height: 100%;
+        text: root.label;
+        font-size: 12px;
+        font-weight: root.selected ? 700 : 500;
+        color: root.selected ? Theme.emphasis : Theme.muted;
+        font-family: Theme.font-body;
+        horizontal-alignment: TextHorizontalAlignment.center;
+        vertical-alignment: TextVerticalAlignment.center;
+    }
+    if root.selected : Rectangle {
+        x: 14px;
+        y: parent.height - 3px;
+        width: parent.width - 28px;
+        height: 3px;
+        background: Theme.emphasis;
+    }
+    ta := TouchArea {
+        enabled: !Vpn.busy && !Vpn.loading;
+        clicked => {
+            root.pick();
+        }
+    }
+    opacity: (Vpn.busy || Vpn.loading) ? 0.55 : (ta.pressed ? 0.80 : 1.0);
+}
+
+// 节点 / 策略组行：左侧名称，右侧副文案；当前项行底 + 左主墨条。
+component VpnRow inherits Rectangle {
+    in property <string> label;
+    in property <string> detail;
+    in property <bool> is-group;
+    in property <bool> current;
+    in property <length> row-h: 46px;
+    callback pick();
+
+    height: root.row-h;
+    background: root.current ? Theme.track : transparent;
+
+    if root.current : Rectangle {
+        x: 0px;
+        y: 0px;
+        width: 3px;
+        height: 100%;
+        background: Theme.emphasis;
+    }
+    Rectangle {
+        x: 0px;
+        y: parent.height - 1px;
+        width: 100%;
+        height: 1px;
+        background: Theme.border;
+    }
+    Text {
+        x: 18px;
+        y: 0px;
+        width: parent.width * 0.56;
+        height: parent.height;
+        text: root.label;
+        font-size: Ui.portrait ? 12.5px : 11.5px;
+        font-weight: (root.current || root.is-group) ? 700 : 600;
+        color: root.current ? Theme.emphasis : Theme.fg;
+        font-family: Theme.font-body;
+        overflow: elide;
+        vertical-alignment: TextVerticalAlignment.center;
+    }
+    Text {
+        x: parent.width * 0.58;
+        y: 0px;
+        width: parent.width * 0.42 - 18px;
+        height: parent.height;
+        text: root.detail;
+        font-size: Ui.portrait ? 9px : 8.5px;
+        color: root.current ? Theme.success : Theme.muted;
+        font-family: Theme.font-body;
+        overflow: elide;
+        horizontal-alignment: TextHorizontalAlignment.right;
+        vertical-alignment: TextVerticalAlignment.center;
+    }
+    ta := TouchArea {
+        enabled: !Vpn.busy && !Vpn.loading;
+        clicked => {
+            root.pick();
+        }
+    }
+    opacity: (Vpn.busy ? 0.55 : 1.0) * (ta.pressed ? 0.75 : 1.0);
+}
+
+export component VpnOverlay inherits Rectangle {
+    width: 100%;
+    height: 100%;
+
+    property <length> pad: Ui.portrait ? 22px : 24px;
+    property <length> sw: Ui.portrait ? 508px : 900px;
+    property <length> sh: Ui.portrait ? 940px : 492px;
+    property <length> seg-w: (root.sw - root.pad * 2) / 3;
+    property <length> row-h: Ui.portrait ? 46px : 40px;
+    property <length> foot-h: Ui.portrait ? 46px : 34px;
+    property <length> title-y: Ui.portrait ? 34px : 26px;
+    property <length> sub-y: Ui.portrait ? 66px : 56px;
+    property <length> mode-label-y: Ui.portrait ? 92px : 76px;
+    property <length> mode-y: Ui.portrait ? 108px : 90px;
+    property <length> line-y: Ui.portrait ? 158px : 136px;
+    property <length> list-head-y: Ui.portrait ? 168px : 142px;
+    property <length> list-y: Ui.portrait ? 192px : 160px;
+
+    // ── 遮罩：点空白关闭（切换中不可关，避免把结果藏在背后）──
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        background: #000000.with-alpha(0.78);
+    }
+    TouchArea {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        clicked => {
+            if (!Vpn.busy) {
+                Vpn.close-vpn();
+            }
+        }
+    }
+
+    // ── 面板 ──
+    Rectangle {
+        x: (root.width - root.sw) / 2;
+        y: (root.height - root.sh) / 2;
+        width: root.sw;
+        height: root.sh;
+        // 深色主题下 card 与面板底都是纯黑；弹窗用 card-alt 抬起一层，避免和遮罩糊成一片
+        background: Theme.card-alt;
+        border-width: 1px;
+        border-color: Theme.border;
+        border-radius: 6px;
+
+        // 吃掉卡片空白区域的点击，避免穿透到遮罩关掉弹窗
+        TouchArea {
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 100%;
+        }
+
+        Rectangle {
+            x: root.pad;
+            y: 0px;
+            width: 44px;
+            height: 3px;
+            background: Theme.emphasis;
+        }
+
+        Text {
+            x: root.pad;
+            y: Ui.portrait ? 14px : 12px;
+            height: 14px;
+            text: "PROXY CONTROL · MIHOMO";
+            font-size: 8.5px;
+            font-weight: 700;
+            letter-spacing: 1.2px;
+            color: Theme.muted;
+            font-family: Theme.font-mono;
+            vertical-alignment: TextVerticalAlignment.center;
+        }
+
+        // 关闭键：方形发丝边框，和 PowerDialog 的按钮同一套语汇
+        Rectangle {
+            x: parent.width - root.pad - 40px;
+            y: 12px;
+            width: 40px;
+            height: 40px;
+            border-radius: 4px;
+            background: transparent;
+            border-width: 1px;
+            border-color: Theme.border;
+            Text {
+                x: 0px;
+                y: Theme.text-nudge;
+                width: 100%;
+                height: 100%;
+                text: "×";
+                font-size: 18px;
+                color: Theme.muted;
+                font-family: Theme.font-body;
+                horizontal-alignment: TextHorizontalAlignment.center;
+                vertical-alignment: TextVerticalAlignment.center;
+            }
+            close-ta := TouchArea {
+                clicked => {
+                    if (!Vpn.busy) {
+                        Vpn.close-vpn();
+                    }
+                }
+            }
+            opacity: close-ta.pressed ? 0.65 : 1.0;
+        }
+
+        Text {
+            x: root.pad;
+            y: root.title-y;
+            width: parent.width - root.pad * 2 - 48px;
+            height: Ui.portrait ? 30px : 28px;
+            text: "节点与运行模式";
+            font-size: Ui.portrait ? 21px : 20px;
+            font-weight: 700;
+            color: Theme.emphasis;
+            font-family: Theme.font-body;
+            overflow: elide;
+            vertical-alignment: TextVerticalAlignment.center;
+        }
+
+        Text {
+            x: root.pad;
+            y: root.sub-y;
+            width: parent.width - root.pad * 2;
+            height: 16px;
+            text: Vpn.loading
+                ? "正在读取控制器的节点…"
+                : (Vpn.selection == ""
+                    ? Vpn.status
+                    : "当前 " + Vpn.selection + (Vpn.status == "" ? "" : " · " + Vpn.status));
+            font-size: 9.5px;
+            color: Theme.muted;
+            font-family: Theme.font-body;
+            overflow: elide;
+            vertical-alignment: TextVerticalAlignment.center;
+        }
+
+        // ── 运行模式：规则 / 全局 / 直连 ──
+        Text {
+            x: root.pad;
+            y: root.mode-label-y;
+            height: 14px;
+            text: "运行模式";
+            font-size: 8.5px;
+            color: Theme.muted;
+            font-family: Theme.font-body;
+            vertical-alignment: TextVerticalAlignment.center;
+        }
+        Rectangle {
+            x: root.pad;
+            y: root.mode-y;
+            width: parent.width - root.pad * 2;
+            height: 44px;
+            background: transparent;
+            border-width: 1px;
+            border-color: Theme.border;
+            border-radius: 4px;
+
+            Rectangle {
+                x: parent.width / 3;
+                y: 0px;
+                width: 1px;
+                height: 100%;
+                background: Theme.border;
+            }
+            Rectangle {
+                x: parent.width * 2 / 3;
+                y: 0px;
+                width: 1px;
+                height: 100%;
+                background: Theme.border;
+            }
+            VpnModeSeg {
+                x: 0px;
+                y: 0px;
+                width: root.seg-w;
+                height: 100%;
+                label: "规则";
+                selected: Vpn.mode == "rule";
+                pick => {
+                    Vpn.set-mode("rule");
+                }
+            }
+            VpnModeSeg {
+                x: root.seg-w;
+                y: 0px;
+                width: root.seg-w;
+                height: 100%;
+                label: "全局";
+                selected: Vpn.mode == "global";
+                pick => {
+                    Vpn.set-mode("global");
+                }
+            }
+            VpnModeSeg {
+                x: root.seg-w * 2;
+                y: 0px;
+                width: root.seg-w;
+                height: 100%;
+                label: "直连";
+                selected: Vpn.mode == "direct";
+                pick => {
+                    Vpn.set-mode("direct");
+                }
+            }
+        }
+
+        Rectangle {
+            x: root.pad;
+            y: root.line-y;
+            width: parent.width - root.pad * 2;
+            height: 1px;
+            background: Theme.border;
+        }
+
+        // ── 列表头：当前编辑的策略组 + 操作提示 ──
+        Text {
+            x: root.pad;
+            y: root.list-head-y;
+            width: parent.width * 0.55;
+            height: 16px;
+            text: Vpn.mode == "direct" ? "直连模式" : ("节点组 · " + Vpn.group);
+            font-size: 9px;
+            color: Theme.muted;
+            font-family: Theme.font-body;
+            overflow: elide;
+            vertical-alignment: TextVerticalAlignment.center;
+        }
+        Text {
+            x: parent.width * 0.55;
+            y: root.list-head-y;
+            width: parent.width * 0.45 - root.pad;
+            height: 16px;
+            text: "点节点立即切换";
+            font-size: 8.5px;
+            color: Theme.muted;
+            font-family: Theme.font-body;
+            horizontal-alignment: TextHorizontalAlignment.right;
+            vertical-alignment: TextVerticalAlignment.center;
+        }
+
+        // ── 节点列表（ListView 自带触摸惯性滚动）──
+        list := ListView {
+            x: root.pad;
+            y: root.list-y;
+            width: parent.width - root.pad * 2;
+            height: root.sh - root.list-y - root.foot-h;
+            vertical-scrollbar-policy: ScrollBarPolicy.always-off;
+            for n in Vpn.nodes : VpnRow {
+                row-h: root.row-h;
+                label: n.label;
+                detail: n.detail;
+                is-group: n.is-group;
+                current: n.current;
+                pick => {
+                    Vpn.pick-node(n.name, n.kind, n.leaf);
+                }
+            }
+        }
+
+        // 2px 自绘滚动指示（不引入 Fluent 滚动条，保持台面仪表的窄轨语汇）
+        Rectangle {
+            visible: list.content-height > list.visible-height + 1px;
+            x: root.pad + list.width - 3px;
+            y: list.y + (-list.content-y / Math.max(list.content-height, 1px)) * list.height;
+            width: 2px;
+            height: Math.max(24px, list.visible-height / Math.max(list.content-height, 1px) * list.height);
+            background: Theme.muted.with-alpha(0.45);
+            border-radius: 1px;
+        }
+
+        // 加载 / 空列表占位
+        if Vpn.loading && Vpn.nodes.length == 0 : Text {
+            x: root.pad;
+            y: root.list-y + 52px;
+            width: parent.width - root.pad * 2;
+            height: 24px;
+            text: "正在连接 mihomo 控制器…";
+            font-size: 11px;
+            color: Theme.muted;
+            font-family: Theme.font-body;
+            horizontal-alignment: TextHorizontalAlignment.center;
+            vertical-alignment: TextVerticalAlignment.center;
+        }
+        if !Vpn.loading && Vpn.nodes.length == 0 : Text {
+            x: root.pad;
+            y: root.list-y + 52px;
+            width: parent.width - root.pad * 2;
+            height: 40px;
+            text: Vpn.mode == "direct"
+                ? "直连模式：所有流量不经过代理节点"
+                : (Vpn.error == "" ? "没有可选节点" : "读取节点失败");
+            font-size: 11px;
+            color: Vpn.error == "" ? Theme.muted : Theme.error;
+            font-family: Theme.font-body;
+            horizontal-alignment: TextHorizontalAlignment.center;
+            vertical-alignment: TextVerticalAlignment.center;
+            wrap: word-wrap;
+        }
+
+        // ── 底栏：错误 + 重试 / 操作状态 / 提示 ──
+        Rectangle {
+            x: root.pad;
+            y: root.sh - root.foot-h;
+            width: parent.width - root.pad * 2;
+            height: 1px;
+            background: Theme.border;
+        }
+        if Vpn.error != "" : Text {
+            x: root.pad;
+            y: root.sh - root.foot-h + 7px;
+            width: parent.width - root.pad * 2 - 76px;
+            height: root.foot-h - 12px;
+            text: "失败：" + Vpn.error;
+            font-size: 8.5px;
+            color: Theme.error;
+            font-family: Theme.font-body;
+            overflow: elide;
+            vertical-alignment: TextVerticalAlignment.center;
+        }
+        if Vpn.error == "" : Text {
+            x: root.pad;
+            y: root.sh - root.foot-h + 7px;
+            width: parent.width - root.pad * 2;
+            height: root.foot-h - 12px;
+            text: Vpn.busy ? "正在切换，请稍候…" : "点节点立即切换 · 点空白处关闭";
+            font-size: 8.5px;
+            color: Vpn.busy ? Theme.warning : Theme.muted;
+            font-family: Theme.font-body;
+            overflow: elide;
+            vertical-alignment: TextVerticalAlignment.center;
+        }
+        if Vpn.error != "" : Rectangle {
+            x: parent.width - root.pad - 64px;
+            y: root.sh - root.foot-h + 6px;
+            width: 64px;
+            height: 26px;
+            border-radius: 3px;
+            background: transparent;
+            border-width: 1px;
+            border-color: Theme.border;
+            Text {
+                x: 0px;
+                y: Theme.text-nudge;
+                width: 100%;
+                height: 100%;
+                text: "重试";
+                font-size: 9px;
+                font-weight: 700;
+                color: Theme.fg;
+                font-family: Theme.font-body;
+                horizontal-alignment: TextHorizontalAlignment.center;
+                vertical-alignment: TextVerticalAlignment.center;
+            }
+            retry-ta := TouchArea {
+                enabled: !Vpn.busy;
+                clicked => {
+                    Vpn.reload();
+                }
+            }
+            opacity: retry-ta.pressed ? 0.65 : 1.0;
+        }
+    }
+}

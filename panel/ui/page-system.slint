@@ -2,7 +2,7 @@
 // 舱内仍是「标题行 + 读数 + 刻度 + 副值」，不画卡片框。
 // 所有数值文本一律用 Rust 侧格式化好的字符串（Slint 浮点插值不控精度）。
 import { Theme } from "theme.slint";
-import { Sys, Ui } from "data.slint";
+import { Sys, Ui, Vpn } from "data.slint";
 import { BarChart, Mono, SheetHead, Meter, CoreCell, Tag } from "widgets.slint";
 
 export component PageSystem inherits Rectangle {
@@ -796,7 +796,7 @@ export component PageSystem inherits Rectangle {
     Text {
         x: 800px;
         y: 322px;
-        width: 200px;
+        width: 186px;
         height: 16px;
         text: Sys.vpn-node;
         font-size: 9.5px;
@@ -804,6 +804,18 @@ export component PageSystem inherits Rectangle {
         color: Sys.vpn-ok ? Theme.success : Theme.muted;
         font-family: Theme.font-body;
         overflow: elide;
+        vertical-alignment: TextVerticalAlignment.center;
+    }
+    // 可点提示：VPN 行 = 代理控制入口
+    Text {
+        x: 988px;
+        y: 322px;
+        width: 12px;
+        height: 16px;
+        text: "▾";
+        font-size: 7.5px;
+        color: Theme.muted;
+        horizontal-alignment: TextHorizontalAlignment.center;
         vertical-alignment: TextVerticalAlignment.center;
     }
     Mono {
@@ -816,6 +828,17 @@ export component PageSystem inherits Rectangle {
         color: Theme.muted;
         horizontal-alignment: TextHorizontalAlignment.right;
         vertical-alignment: TextVerticalAlignment.center;
+    }
+    // 整行（TUN 标签 + 节点名 + 模式/连接）都可点，打开代理控制弹窗
+    TouchArea {
+        x: 768px;
+        y: 314px;
+        width: 374px;
+        height: 30px;
+        enabled: Sys.vpn-ok;
+        clicked => {
+            Vpn.open-vpn();
+        }
     }
     Rectangle {
         x: 768px;
@@ -1478,13 +1501,25 @@ export component PageSystemP inherits Rectangle {
     Text {
         x: 42px;
         y: 890px;
-        width: 300px;
+        width: 288px;
         text: Sys.vpn-node;
         font-size: 10.5px;
         font-weight: 700;
         color: Sys.vpn-ok ? Theme.success : Theme.muted;
         font-family: Theme.font-body;
         overflow: elide;
+        vertical-alignment: TextVerticalAlignment.center;
+    }
+    // 可点提示：VPN 行 = 代理控制入口
+    Text {
+        x: 330px;
+        y: 890px;
+        width: 12px;
+        height: 18px;
+        text: "▾";
+        font-size: 8.5px;
+        color: Theme.muted;
+        horizontal-alignment: TextHorizontalAlignment.center;
         vertical-alignment: TextVerticalAlignment.center;
     }
     Mono {
@@ -1495,6 +1530,17 @@ export component PageSystemP inherits Rectangle {
         font-size: 8px;
         color: Theme.muted;
         horizontal-alignment: TextHorizontalAlignment.right;
+    }
+    // 整行（TUN 标签 + 节点名 + 模式/连接）都可点，打开代理控制弹窗
+    TouchArea {
+        x: 0px;
+        y: 882px;
+        width: 508px;
+        height: 32px;
+        enabled: Sys.vpn-ok;
+        clicked => {
+            Vpn.open-vpn();
+        }
     }
 
     // ═══ 服务与告警 ═══ 942–990

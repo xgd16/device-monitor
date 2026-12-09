@@ -2,7 +2,7 @@
 // 结构：顶栏（状态/主机/页签/时钟）+ 翻页容器（滑动切换）+ 底栏（IP/速率/VPN/主题/页码）。
 // 竖屏模式是进程常量（Ui.portrait，由 Rust 侧启动时决定），切换 = 面板重启换向。
 import { Theme } from "theme.slint";
-import { Sys, Clk, Ui, Wifi } from "data.slint";
+import { Sys, Clk, Ui, Vpn, Wifi } from "data.slint";
 import { LiveDot, Mono, Tick, WifiSignal } from "widgets.slint";
 import { PageSystem } from "page-system.slint";
 import { PageToken } from "page-token.slint";
@@ -13,6 +13,7 @@ import { PageTokenP } from "page-token.slint";
 import { PageClockP } from "page-clock.slint";
 import { PageSettingsP } from "page-settings.slint";
 import { WifiOverlay } from "wifi.slint";
+import { VpnOverlay } from "vpn.slint";
 
 // 电源确认层按钮：filled=true 为实底主操作，false 为次级「取消」。
 component DialogBtn inherits Rectangle {
@@ -165,8 +166,8 @@ component PowerDialog inherits Rectangle {
 
 // Rust 侧要访问的全局与结构体必须从主文件 re-export
 export { Theme } from "theme.slint";
-export { Sys, Clk, Ui, Tok, Wifi } from "data.slint";
-export { CoreRow, ThermalRow, ProcRow, SvcRow, RankRow, ChanRow, KeyRow, CityRow, ProgRow, WifiRow } from "data.slint";
+export { Sys, Clk, Ui, Tok, Vpn, Wifi } from "data.slint";
+export { CoreRow, ThermalRow, ProcRow, SvcRow, RankRow, ChanRow, KeyRow, CityRow, ProgRow, WifiRow, VpnNode } from "data.slint";
 
 export component App inherits Window {
     width: Ui.portrait ? 540px : 1170px;
@@ -181,8 +182,8 @@ export component App inherits Window {
             self.focus();
         }
         key-pressed(e) => {
-            // 电源确认层 / WiFi 操作页打开时吞掉所有按键，避免方向键在背后切页
-            if (Ui.power-pending != "" || Wifi.visible) {
+            // 电源确认层 / WiFi / 代理弹窗打开时吞掉所有按键，避免方向键在背后切页
+            if (Ui.power-pending != "" || Wifi.visible || Vpn.visible) {
                 return accept;
             }
             if (e.text == Key.RightArrow) {
@@ -435,7 +436,7 @@ export component App inherits Window {
             Text {
                 x: 470px;
                 y: 486px;
-                width: 408px;
+                width: 396px;
                 height: 36px;
                 text: Sys.vpn-node;
                 font-size: 10px;
@@ -443,6 +444,29 @@ export component App inherits Window {
                 color: Sys.vpn-ok ? Theme.success : Theme.muted;
                 overflow: elide;
                 vertical-alignment: TextVerticalAlignment.center;
+            }
+            // 可点提示：VPN 行 = 代理控制入口
+            Text {
+                x: 868px;
+                y: 486px;
+                width: 12px;
+                height: 36px;
+                text: "▾";
+                font-size: 8px;
+                color: Theme.muted;
+                horizontal-alignment: TextHorizontalAlignment.center;
+                vertical-alignment: TextVerticalAlignment.center;
+            }
+            // 整行（TUN 标签 + 节点名）可点，打开代理控制弹窗
+            TouchArea {
+                x: 430px;
+                y: 474px;
+                width: 450px;
+                height: 60px;
+                enabled: Sys.vpn-ok;
+                clicked => {
+                    Vpn.open-vpn();
+                }
             }
             HorizontalLayout {
                 x: 884px;
@@ -834,6 +858,12 @@ export component App inherits Window {
 
         // ── WiFi 操作页：设置页「WiFi」按钮打开；盖住页面/底栏/电源层 ──
         if Wifi.visible : WifiOverlay {
+            x: 0px;
+            y: 0px;
+        }
+
+        // ── 代理节点弹窗：点 VPN 行打开；盖住页面/底栏/电源层/WiFi 页 ──
+        if Vpn.visible : VpnOverlay {
             x: 0px;
             y: 0px;
         }

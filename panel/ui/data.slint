@@ -349,6 +349,49 @@ export global Ui {
     callback set-gps(bool);
 }
 
+
+// ── 代理节点弹窗（点 VPN 行打开；全屏覆盖层）──
+//
+// 数据由 Rust 侧 GET /api/mihomo/options 填充；切换模式/节点走
+// POST /api/mihomo/mode|select 工作线程，UI 线程只收最终结果。
+export struct VpnNode {
+    // 控制器里的原始名字（回传给 /mihomo/select）
+    name: string,
+    // 面板展示名（Rust 已去 emoji / 网址尾巴）
+    label: string,
+    // 行右侧副文案：策略组当前叶子 / 「当前」
+    detail: string,
+    // 策略组行（自动选择 / 故障转移 / ...）
+    is-group: bool,
+    current: bool,
+    // 策略组类型：Selector / URLTest / Fallback / LoadBalance（选组后立即更新 VPN 行要用）
+    kind: string,
+    // 策略组当前叶子（节点行为空）
+    leaf: string,
+}
+
+export global Vpn {
+    in-out property <bool> visible: false;
+    in-out property <bool> loading: false;
+    in-out property <bool> busy: false;
+    in-out property <string> error: "";
+    // rule / global / direct
+    in-out property <string> mode: "rule";
+    // 当前编辑的顶层策略组（direct 模式为空）
+    in-out property <string> group: "";
+    // 当前选择方式：手动选择 / 自动选择 / 故障转移 / 直连
+    in-out property <string> selection: "";
+    // 副标题右侧统计：72 个可选 / 不走代理
+    in-out property <string> status: "";
+    in-out property <[VpnNode]> nodes: [];
+
+    callback open-vpn();
+    callback close-vpn();
+    callback reload();
+    callback set-mode(string);
+    // name（控制器原始名）、kind（策略组类型）、leaf（策略组当前叶子）
+    callback pick-node(string, string, string);
+}
 // ── WiFi 操作页（设置页「WiFi」按钮打开；全屏覆盖层）──
 //
 // 性能约定：只有 visible=true（页面打开）时才调用 /api/network/wifi/scan 触发射频扫描；
