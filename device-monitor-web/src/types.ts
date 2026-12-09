@@ -74,7 +74,14 @@ export interface MihomoInfo {
   version: string;
   mode: string;
   tun_enabled: boolean;
+  /** 规则实际使用的顶层策略组（如 Proxy；全局模式下为 GLOBAL） */
+  root_group?: string;
+  /** 做出当前选择的那一层策略组 */
   active_group: string;
+  /** 选择方式：manual / auto / fallback / load-balance / direct */
+  selection?: string;
+  /** 选择方式展示文案：手动选择 / 自动选择 / 故障转移 / 负载均衡 / 直连 */
+  selection_label?: string;
   active_proxy: string;
   proxy_chain: string[];
   connection_count: number;

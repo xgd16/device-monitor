@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import type { ReactNode } from 'react';
 import { Button, Chip } from '@heroui/react';
 import { Panel, StatCell } from './Panel';
-import type { SystemOverview, ProcessInfo } from '../types';
+import type { SystemOverview, ProcessInfo, MihomoInfo } from '../types';
 import { fetchHardware, updateMihomoSubscription } from '../api';
 import {
   percentColor,
@@ -33,12 +33,21 @@ function fmtBytes(bytes: number) {
 }
 
 function shortProxyName(name: string) {
+  if (name === 'DIRECT') return '直连';
+  if (name === 'REJECT') return '拒绝';
   return (
     name
       .replace(/网址[:：]\S+/g, '')
       .replace(/\s+/g, ' ')
       .trim() || '未知'
   );
+}
+
+/** VPN 行：选择方式 + 实际节点，如「自动选择 · SG AA3 新加坡」。 */
+function proxyNodeLabel(info: MihomoInfo) {
+  const name = shortProxyName(info.active_proxy);
+  const label = info.selection_label?.trim();
+  return label && label !== name ? `${label} · ${name}` : name;
 }
 
 export function SystemStatusCard({ data, processes, netSpeed }: SystemStatusCardProps) {
@@ -128,7 +137,7 @@ export function SystemStatusCard({ data, processes, netSpeed }: SystemStatusCard
     value: data.mihomo?.available ? (
       <span className="flex flex-col items-end gap-0.5 font-mono text-[11px]">
         <span className="text-success">
-          {data.mihomo.tun_enabled ? 'TUN' : '代理'} · {shortProxyName(data.mihomo.active_proxy)}
+          {data.mihomo.tun_enabled ? 'TUN' : '代理'} · {proxyNodeLabel(data.mihomo)}
         </span>
         <span className="text-[10px] opacity-40">
           {data.mihomo.mode || 'rule'} · {data.mihomo.connection_count} 连接 · ↓

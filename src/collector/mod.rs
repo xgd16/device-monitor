@@ -51,7 +51,17 @@ pub struct MihomoInfo {
     pub version: String,
     pub mode: String,
     pub tun_enabled: bool,
+    /// 规则实际使用的顶层策略组（如 `Proxy`；全局模式下为 `GLOBAL`）。
+    #[serde(default)]
+    pub root_group: String,
+    /// 做出当前选择的那一层策略组（直接选节点时即顶层组；自动选择/故障转移时为子组）。
     pub active_group: String,
+    /// 当前选择方式：`manual` / `auto` / `fallback` / `load-balance` / `direct`。
+    #[serde(default)]
+    pub selection: String,
+    /// 选择方式展示文案：手动选择 / 自动选择 / 故障转移 / 负载均衡 / 直连。
+    #[serde(default)]
+    pub selection_label: String,
     pub active_proxy: String,
     pub proxy_chain: Vec<String>,
     pub connection_count: usize,

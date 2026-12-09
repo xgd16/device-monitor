@@ -733,12 +733,41 @@ fn clean_proxy(name: &str) -> String {
         }
         out.push(c);
     }
+    // 订阅节点名常带「网址:xxx」推广尾巴，先整段摘掉，别挤占真正的节点名
+    if let Some(pos) = out.find("网址:").or_else(|| out.find("网址：")) {
+        let cut = out[pos..].find(' ').map(|e| pos + e).unwrap_or(out.len());
+        out.replace_range(pos..cut, "");
+    }
     if let Some(pos) = out.find("://") {
         let tail = &out[pos..];
         let cut = tail.find(' ').map(|e| pos + e).unwrap_or(out.len());
         out = format!("{}{}", out[..pos].trim_end(), &out[cut..]);
     }
     out.trim().to_string()
+}
+
+/// 面板 VPN 行的节点文案：`选择方式 · 节点名`。
+///
+/// 选择方式来自采集端对策略组的解析：手动选择 / 自动选择 / 故障转移 / 负载均衡。
+/// 两者同名（如 direct 模式的「直连」）时只显示一次，避免「直连 · 直连」。
+fn vpn_node_text(mihomo: &Value) -> String {
+    if !jb(mihomo, "available") {
+        return "未连接".to_string();
+    }
+    let mut name = clean_proxy(&js(mihomo, "active_proxy"));
+    name = match name.as_str() {
+        "DIRECT" => "直连".to_string(),
+        "REJECT" => "拒绝".to_string(),
+        _ => name,
+    };
+    let label = js(mihomo, "selection_label");
+    if name.is_empty() {
+        return if label.is_empty() { "--".to_string() } else { label };
+    }
+    if label.is_empty() || label == name {
+        return name;
+    }
+    format!("{label} · {name}")
 }
 
 // ────────────────────────── 图形路径生成 ──────────────────────────
@@ -1749,7 +1778,7 @@ fn apply_overview(w: &Weak<App>, ov: &Value, ip: &str, rx: f64, tx: f64, cpu_his
         let vpn_ok = jb(&mihomo, "available");
         sys.set_vpn_ok(vpn_ok);
         sys.set_vpn_kind(if jb(&mihomo, "tun_enabled") { "TUN" } else { "代理" }.into());
-        sys.set_vpn_node(if vpn_ok { clean_proxy(&js(&mihomo, "active_proxy")).into() } else { "未连接".into() });
+        sys.set_vpn_node(vpn_node_text(&mihomo).into());
         sys.set_vpn_conn(format!("连接 {}", ji(&mihomo, "connection_count")).into());
         sys.set_vpn_mode(format!("{} 模式", js(&mihomo, "mode")).into());
     })
@@ -2430,6 +2459,8 @@ fn spawn_demo(w: Weak<App>) {
                     "network": [{"name": "wlan0", "is_up": true, "ip_addresses": ["192.168.31.23"],
                                  "rx_bytes": (t * 900_000.0) as u64, "tx_bytes": (t * 120_000.0) as u64}],
                     "mihomo": {"available": true, "tun_enabled": true, "mode": "rule",
+                               "root_group": "Proxy", "active_group": "自动选择",
+                               "selection": "auto", "selection_label": "自动选择",
                                "active_proxy": "🇸🇬 新加坡 01 · iec.cloudflare.com", "connection_count": 18,
                                "download_total": 1024.0*1024.0*1024.0*31.0, "upload_total": 1024.0*1024.0*512.0},
                     "process_count": 239,

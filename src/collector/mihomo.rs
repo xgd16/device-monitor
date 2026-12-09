@@ -44,17 +44,21 @@ fn collect_inner(controller: &str) -> Result<MihomoInfo, String> {
         .and_then(Value::as_object)
         .ok_or_else(|| "mihomo /proxies missing proxies".to_string())?;
 
-    let (active_group, active_proxy, proxy_chain) = resolve_active_proxy(proxy_map);
+    let mode = str_field(&configs, "mode");
+    let path = resolve_active_proxy(proxy_map, &mode);
 
     Ok(MihomoInfo {
         available: true,
         controller: controller.to_string(),
         version: str_field(&version, "version"),
-        mode: str_field(&configs, "mode"),
+        mode,
         tun_enabled: configs.get("tun").and_then(|tun| tun.get("enable")).and_then(Value::as_bool).unwrap_or(false),
-        active_group,
-        active_proxy,
-        proxy_chain,
+        root_group: path.root_group,
+        active_group: path.active_group,
+        selection: path.selection,
+        selection_label: path.selection_label,
+        active_proxy: path.active_proxy,
+        proxy_chain: path.proxy_chain,
         connection_count: connections.get("connections").and_then(Value::as_array).map(Vec::len).unwrap_or(0),
         upload_total: connections.get("uploadTotal").and_then(Value::as_u64).unwrap_or(0),
         download_total: connections.get("downloadTotal").and_then(Value::as_u64).unwrap_or(0),
@@ -63,49 +67,146 @@ fn collect_inner(controller: &str) -> Result<MihomoInfo, String> {
     })
 }
 
-fn resolve_active_proxy(proxy_map: &serde_json::Map<String, Value>) -> (String, String, Vec<String>) {
-    // 优先找实际流量经过的组（Proxy → 故障转移/Fallback → URLTest/Auto → GLOBAL）
-    let priority =
-        ["故障转移", "Fallback", "Proxy", "自动选择", "Auto", "auto-select", "🚀 节点选择", "节点选择", "GLOBAL"];
-    let start = priority
-        .iter()
-        .find(|name| proxy_map.contains_key(**name))
-        .map(|name| (*name).to_string())
-        .or_else(|| proxy_map.keys().find(|name| is_selector(proxy_map.get(*name))).cloned())
-        .unwrap_or_default();
+/// 从“规则实际使用的顶层策略组”到叶子节点的解析结果。
+#[derive(Debug, Default, PartialEq)]
+struct ActivePath {
+    /// 规则实际使用的顶层组（如 `Proxy`；全局模式下为 `GLOBAL`）
+    root_group: String,
+    /// 做出最终选择的组：直接选节点时即顶层组，选自动/故障转移时为对应子组
+    active_group: String,
+    /// 链路终点（叶子节点名）
+    active_proxy: String,
+    /// 从顶层组到叶子节点的完整链路
+    proxy_chain: Vec<String>,
+    /// 选择方式：manual / auto / fallback / load-balance / direct / unknown
+    selection: String,
+    /// 选择方式的展示文案
+    selection_label: String,
+}
 
-    if start.is_empty() {
-        return (String::new(), String::new(), Vec::new());
+fn resolve_active_proxy(proxy_map: &serde_json::Map<String, Value>, mode: &str) -> ActivePath {
+    if mode.eq_ignore_ascii_case("direct") {
+        return ActivePath {
+            active_proxy: "DIRECT".to_string(),
+            selection: "direct".to_string(),
+            selection_label: "直连".to_string(),
+            ..Default::default()
+        };
     }
 
-    let mut group = start.clone();
+    let start = pick_root_group(proxy_map, mode);
+    if start.is_empty() {
+        return ActivePath::default();
+    }
+
+    let mut path = ActivePath { root_group: start.clone(), ..Default::default() };
     let mut current = start;
-    let mut chain = Vec::new();
     let mut seen = HashSet::new();
 
     loop {
         if !seen.insert(current.clone()) {
             break;
         }
-        chain.push(current.clone());
+        path.proxy_chain.push(current.clone());
 
         let Some(proxy) = proxy_map.get(&current) else {
+            // 上一轮 now 指向不在 proxies 表里的名字：按叶子节点处理
+            path.active_proxy = current;
             break;
         };
-        let Some(now) = proxy.get("now").and_then(Value::as_str).filter(|s| !s.is_empty()) else {
+        if !is_group(proxy) {
+            path.active_proxy = current;
             break;
-        };
+        }
 
-        group = current;
+        // 先按本组类型记录选择方式：空组没有 now 时也能显示「自动选择」而不是上一层的「手动选择」
+        let (selection, label) = selection_of(&str_field(proxy, "type"));
+        path.active_group = current.clone();
+        path.selection = selection.to_string();
+        path.selection_label = label.to_string();
+
+        // 空组：停在组本身，避免整条链路被当成空
+        let Some(now) = proxy.get("now").and_then(Value::as_str).filter(|s| !s.is_empty()) else {
+            path.active_proxy = current;
+            break;
+        };
         current = now.to_string();
     }
 
-    let active_proxy = chain.last().cloned().unwrap_or_default();
-    (group, active_proxy, chain)
+    if path.selection.is_empty() {
+        path.selection = "unknown".to_string();
+        path.selection_label = "未知".to_string();
+    }
+    path
 }
 
-fn is_selector(proxy: Option<&Value>) -> bool {
-    proxy.and_then(|p| p.get("all")).and_then(Value::as_array).is_some()
+/// 规则实际使用的顶层组：没有被任何其它组（GLOBAL 除外）收录为成员。
+///
+/// 订阅常见结构是 `Proxy`（select）→ `自动选择`（url-test）/ `故障转移`（fallback）
+/// → 节点。旧逻辑把 `故障转移` 排在第一优先级，于是面板显示 fallback 的当前节点，
+/// 而不是用户在 `Proxy` 里真正选中的节点。
+fn pick_root_group(proxy_map: &serde_json::Map<String, Value>, mode: &str) -> String {
+    if mode.eq_ignore_ascii_case("global") && proxy_map.contains_key("GLOBAL") {
+        return "GLOBAL".to_string();
+    }
+
+    // GLOBAL 的 all 收录了所有组，不能拿它判断“是否被嵌套”。
+    let mut nested: HashSet<&str> = HashSet::new();
+    for (name, proxy) in proxy_map {
+        if name == "GLOBAL" || !is_group(proxy) {
+            continue;
+        }
+        if let Some(all) = proxy.get("all").and_then(Value::as_array) {
+            nested.extend(all.iter().filter_map(Value::as_str));
+        }
+    }
+
+    let mut roots: Vec<&String> = proxy_map
+        .iter()
+        .filter(|(name, proxy)| name.as_str() != "GLOBAL" && is_group(proxy) && !nested.contains(name.as_str()))
+        .map(|(name, _)| name)
+        .collect();
+
+    // 名字优先：订阅换名也能认出主选择组
+    const PREFERRED: &[&str] = &["Proxy", "节点选择", "🚀 节点选择", "代理", "PROXY", "选择代理", "主节点", "手动选择"];
+    for pref in PREFERRED {
+        if let Some(name) = roots.iter().find(|name| name.as_str() == *pref) {
+            return (*name).clone();
+        }
+    }
+
+    // 多个顶层组（如再加「漏网之鱼」）时，主选择组通常是成员最多的那个
+    roots.sort_by_key(|name| std::cmp::Reverse(group_size(proxy_map.get(*name))));
+    if let Some(name) = roots.first() {
+        return (*name).clone();
+    }
+
+    // 极端兜底（全部组互相嵌套 / 只有 GLOBAL）：按优先名再找一次
+    for pref in PREFERRED {
+        if let Some((name, _)) = proxy_map.iter().find(|(name, proxy)| name.as_str() == *pref && is_group(proxy)) {
+            return name.clone();
+        }
+    }
+    proxy_map.iter().find(|(_, proxy)| is_group(proxy)).map(|(name, _)| name.clone()).unwrap_or_default()
+}
+
+fn group_size(proxy: Option<&Value>) -> usize {
+    proxy.and_then(|p| p.get("all")).and_then(Value::as_array).map(Vec::len).unwrap_or(0)
+}
+
+/// 策略组类型 → (机器标识, 展示文案)。
+fn selection_of(kind: &str) -> (&'static str, &'static str) {
+    match kind {
+        "Selector" | "select" => ("manual", "手动选择"),
+        "URLTest" | "url-test" => ("auto", "自动选择"),
+        "Fallback" | "fallback" => ("fallback", "故障转移"),
+        "LoadBalance" | "load-balance" => ("load-balance", "负载均衡"),
+        _ => ("unknown", "其他"),
+    }
+}
+
+fn is_group(proxy: &Value) -> bool {
+    proxy.get("all").and_then(Value::as_array).is_some()
 }
 
 fn str_field(value: &Value, key: &str) -> String {
@@ -213,4 +314,90 @@ fn parse_http_url(url: &str) -> Result<(String, u16, String), String> {
         return Err("mihomo host is empty".to_string());
     }
     Ok((host, port, format!("/{}", path.trim_matches('/'))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// 设备上的真实结构：Proxy(select) 里放 自动选择(url-test)/故障转移(fallback)/节点
+    fn demo_map() -> serde_json::Map<String, Value> {
+        json!({
+            "GLOBAL": {"type": "Selector", "now": "DIRECT",
+                       "all": ["DIRECT", "Proxy", "自动选择", "故障转移", "HK", "SG1", "SG2"]},
+            "Proxy": {"type": "Selector", "now": "HK",
+                      "all": ["自动选择", "故障转移", "HK", "SG1"]},
+            "自动选择": {"type": "URLTest", "now": "SG1", "all": ["HK", "SG1", "SG2"]},
+            "故障转移": {"type": "Fallback", "now": "SG2", "all": ["SG1", "SG2"]},
+            "DIRECT": {"type": "Direct"},
+            "HK": {"type": "Shadowsocks"},
+            "SG1": {"type": "Shadowsocks"},
+            "SG2": {"type": "Shadowsocks"},
+        })
+        .as_object()
+        .unwrap()
+        .clone()
+    }
+
+    #[test]
+    fn follows_manual_selection_in_root_selector() {
+        let path = resolve_active_proxy(&demo_map(), "rule");
+        // 回归：故障转移 也存在于表里，但用户实际选的是 Proxy 里的 HK
+        assert_eq!(path.root_group, "Proxy");
+        assert_eq!(path.active_group, "Proxy");
+        assert_eq!(path.active_proxy, "HK");
+        assert_eq!(path.selection, "manual");
+        assert_eq!(path.selection_label, "手动选择");
+        assert_eq!(path.proxy_chain, ["Proxy", "HK"]);
+    }
+
+    #[test]
+    fn follows_auto_select_subgroup() {
+        let mut map = demo_map();
+        map.get_mut("Proxy").unwrap()["now"] = json!("自动选择");
+
+        let path = resolve_active_proxy(&map, "rule");
+        assert_eq!(path.root_group, "Proxy");
+        assert_eq!(path.active_group, "自动选择");
+        assert_eq!(path.active_proxy, "SG1");
+        assert_eq!(path.selection, "auto");
+        assert_eq!(path.selection_label, "自动选择");
+        assert_eq!(path.proxy_chain, ["Proxy", "自动选择", "SG1"]);
+    }
+
+    #[test]
+    fn follows_fallback_subgroup() {
+        let mut map = demo_map();
+        map.get_mut("Proxy").unwrap()["now"] = json!("故障转移");
+
+        let path = resolve_active_proxy(&map, "rule");
+        assert_eq!(path.active_group, "故障转移");
+        assert_eq!(path.active_proxy, "SG2");
+        assert_eq!(path.selection, "fallback");
+        assert_eq!(path.selection_label, "故障转移");
+        assert_eq!(path.proxy_chain, ["Proxy", "故障转移", "SG2"]);
+    }
+
+    #[test]
+    fn global_mode_starts_from_global_group() {
+        let mut map = demo_map();
+        map.get_mut("GLOBAL").unwrap()["now"] = json!("自动选择");
+
+        let path = resolve_active_proxy(&map, "global");
+        assert_eq!(path.root_group, "GLOBAL");
+        assert_eq!(path.active_group, "自动选择");
+        assert_eq!(path.active_proxy, "SG1");
+        assert_eq!(path.selection, "auto");
+        assert_eq!(path.proxy_chain, ["GLOBAL", "自动选择", "SG1"]);
+    }
+
+    #[test]
+    fn direct_mode_reports_direct() {
+        let path = resolve_active_proxy(&demo_map(), "direct");
+        assert_eq!(path.active_proxy, "DIRECT");
+        assert_eq!(path.selection, "direct");
+        assert_eq!(path.selection_label, "直连");
+        assert!(path.proxy_chain.is_empty());
+    }
 }

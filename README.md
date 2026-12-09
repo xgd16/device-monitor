@@ -18,7 +18,7 @@
 | **温度** | 遍历 `/sys/class/thermal` 全部传感器 |
 | **电池** | 电量、充放电状态、电压/电流/功率/温度、预估剩余时间；USB / 无线 / 未充电三态；学习实际充电上限并给出健康度 |
 | **网络** | 网卡状态、IP、累计流量；WiFi / 蓝牙详情；GPS 开关与定位状态 |
-| **代理** | mihomo / Clash Meta 状态：控制器、版本、模式、TUN、当前节点与链路、连接数、累计流量、订阅更新时间 |
+| **代理** | mihomo / Clash Meta 状态：控制器、版本、模式、TUN、当前节点与链路、选择方式（手动/自动选择/故障转移/负载均衡）、连接数、累计流量、订阅更新时间 |
 | **AI 网关** | XTokenHub 服务状态（`systemctl is-active xtokenhub`） |
 | **进程** | 进程列表、详情查看、发送信号终止进程 |
 | **日志** | 读取系统日志并支持关键字/级别过滤 |
@@ -549,7 +549,8 @@ journalctl -u device-monitor -f      # 面板日志见 panel.log，服务日志�
   "thermal": [ ... ],
   "battery": { "capacity": 85, "status": "Discharging", "power_w": 2.7, "effective_max_pct": 99, "is_degraded": false, ... },
   "network": [ ... ],
-  "mihomo": { "available": true, "mode": "rule", "active_proxy": "...", "connection_count": 12, ... },
+  "mihomo": { "available": true, "mode": "rule", "root_group": "Proxy", "active_group": "自动选择",
+               "selection": "auto", "selection_label": "自动选择", "active_proxy": "...", "connection_count": 12, ... },
   "xtokenhub": { "available": true, "status": "active", "error": "" },
   "uptime": 86400.0,
   "load_avg": [0.5, 0.3, 0.2],
