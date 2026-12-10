@@ -266,6 +266,7 @@ async fn main() {
         .route("/nfc/emulate", get(api::nfc::emulate_status).post(api::nfc::emulate))
         .route("/mihomo/options", get(api::mihomo::get_options))
         .route("/mihomo/mode", post(api::mihomo::set_mode))
+        .route("/mihomo/delay", post(api::mihomo::test_delay))
         .route("/mihomo/select", post(api::mihomo::select_node))
         .route("/mihomo/subscription/update", post(api::mihomo::update_subscription))
         .route("/database/stats", get(api::database::get_stats))

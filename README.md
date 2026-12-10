@@ -18,7 +18,7 @@
 | **温度** | 遍历 `/sys/class/thermal` 全部传感器 |
 | **电池** | 电量、充放电状态、电压/电流/功率/温度、预估剩余时间；USB / 无线 / 未充电三态；学习实际充电上限并给出健康度 |
 | **网络** | 网卡状态、IP、累计流量；WiFi / 蓝牙详情；GPS 开关与定位状态 |
-| **代理** | mihomo / Clash Meta 状态：控制器、版本、模式、TUN、当前节点与链路、选择方式（手动/自动选择/故障转移/负载均衡）、连接数、累计流量、订阅更新时间；物理屏点 VPN 行弹出「运行模式 + 节点列表」，可直接切规则/全局/直连与节点 |
+| **代理** | mihomo / Clash Meta 状态：控制器、版本、模式、TUN、当前节点与链路、选择方式（手动/自动选择/故障转移/负载均衡）、连接数、累计流量、订阅更新时间；物理屏点 VPN 行弹出「运行模式 + 节点列表」，显示延迟、可一键测试全组延迟，默认按延迟从低到高排序，也可直接切规则/全局/直连与节点 |
 | **AI 网关** | XTokenHub 服务状态（`systemctl is-active xtokenhub`） |
 | **进程** | 进程列表、详情查看、发送信号终止进程 |
 | **日志** | 读取系统日志并支持关键字/级别过滤 |
@@ -491,6 +491,7 @@ journalctl -u device-monitor -f      # 面板日志见 panel.log，服务日志�
 |------|------|------|
 | GET | `/api/mihomo/options` | 物理屏节点弹窗数据：当前模式、顶层策略组、当前选择与组内全部可选成员（策略组附带最终叶子） |
 | POST | `/api/mihomo/mode` | 切换运行模式，body `{ "mode": "rule" \| "global" \| "direct" }`（mihomo `PATCH /configs`） |
+| POST | `/api/mihomo/delay` | 触发当前顶层策略组测速（mihomo `GET /group/{group}/delay`，3s/节点），返回带最新延迟并已排序依据的 options |
 | POST | `/api/mihomo/select` | 在策略组里选节点，body `{ "group": "Proxy", "name": "..." }`；服务端校验节点在组内后调用 mihomo `PUT /proxies/{group}` |
 | POST | `/api/mihomo/subscription/update` | 执行订阅更新脚本（`MIHOMO_FETCH_SUB_SCRIPT`，默认 `/home/user/code/fetch_sub.py`），返回脚本输出与上次更新时间 |
 

@@ -7,17 +7,20 @@
 //! 接口：
 //!   GET  /api/mihomo/options → `{ mode, group, selection, options[] }`
 //!   POST /api/mihomo/mode    → `{ mode: "rule|global|direct" }`
+//!   POST /api/mihomo/delay   → 触发全组测速，返回带最新延迟的 options
 //!   POST /api/mihomo/select  → `{ group, name }`
 
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel, Weak};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel, Weak};
 
 use crate::{App, BASE, Sys, Vpn, VpnNode, clean_proxy, fetch_json_timeout, tracing_or_log};
 
 const OPTIONS_TIMEOUT: Duration = Duration::from_secs(6);
 const ACTION_TIMEOUT: Duration = Duration::from_secs(10);
+/// 组测速端点：3s/节点并发，服务端 20s 预算，面板留 25s
+const DELAY_TIMEOUT: Duration = Duration::from_secs(25);
 
 /// 注册代理弹窗所有 UI 回调。
 pub fn init(app: &App, weak: Weak<App>, demo: bool) {
@@ -32,6 +35,10 @@ pub fn init(app: &App, weak: Weak<App>, demo: bool) {
     {
         let w = weak.clone();
         app.global::<Vpn>().on_reload(move || load(&w, demo));
+    }
+    {
+        let w = weak.clone();
+        app.global::<Vpn>().on_test_delay(move || test_delay(&w, demo));
     }
     {
         let w = weak.clone();
@@ -50,6 +57,7 @@ fn open(w: &Weak<App>, demo: bool) {
     let g = ui.global::<Vpn>();
     g.set_visible(true);
     g.set_busy(false);
+    g.set_testing(false);
     g.set_error("".into());
     load(w, demo);
 }
@@ -107,6 +115,7 @@ fn apply_options(ui: &App, v: &Value) {
         let kind = field_str(&item, "type");
         let is_group = item.get("group").and_then(Value::as_bool).unwrap_or(false);
         let current = item.get("current").and_then(Value::as_bool).unwrap_or(false);
+        let delay = item.get("delay").and_then(Value::as_i64).unwrap_or(-1) as i32;
         let leaf = display_name(&field_str(&item, "leaf"));
         let label = display_name(&name);
         let detail = if is_group {
@@ -130,11 +139,16 @@ fn apply_options(ui: &App, v: &Value) {
             current,
             kind: kind.into(),
             leaf: leaf.into(),
+            delay,
         });
     }
 
-    // 当前项置顶：69 个节点如果从订阅顺序开始，用户很难找到自己正在用的那个
-    rows.sort_by_key(|row| !row.current);
+    // 默认按延迟从低到高：有效的升序在前，其次超时（0），最后还没测过（-1）
+    rows.sort_by_key(|row| match row.delay {
+        d if d > 0 => (0, d),
+        0 => (1, 0),
+        _ => (2, 0),
+    });
 
     let count = rows.len();
     let status =
@@ -170,10 +184,47 @@ fn vpn_line(mode: &str, selection: &str, active_proxy: &str) -> Option<String> {
     if selection.is_empty() || selection == leaf { Some(leaf) } else { Some(format!("{selection} · {leaf}")) }
 }
 
+/// 触发当前顶层策略组测速：mihomo 并发测全组，服务端把更新后的 options 原样返回。
+fn test_delay(w: &Weak<App>, demo: bool) {
+    let Some(ui) = w.upgrade() else { return };
+    let g = ui.global::<Vpn>();
+    if g.get_busy() || g.get_loading() || g.get_testing() || g.get_mode() == "direct" {
+        return;
+    }
+    g.set_testing(true);
+    g.set_error("".into());
+
+    let mode = g.get_mode().to_string();
+    let w2 = w.clone();
+    std::thread::spawn(move || {
+        let result = if demo {
+            Ok(demo_payload(&mode))
+        } else {
+            post_json_value(&format!("{BASE}/mihomo/delay"), "{}", DELAY_TIMEOUT)
+        };
+        let _ = w2.upgrade_in_event_loop(move |ui| {
+            let g = ui.global::<Vpn>();
+            g.set_testing(false);
+            match result {
+                Ok(data) => {
+                    apply_options(&ui, &data);
+                    let g = ui.global::<Vpn>();
+                    let count = g.get_nodes().row_count();
+                    g.set_status(format!("{count} 个可选 · 已按延迟排序").into());
+                }
+                Err(e) => {
+                    tracing_or_log(&format!("[vpn] 测试延迟失败: {e}"));
+                    g.set_error(format!("测试延迟失败：{e}").into());
+                }
+            }
+        });
+    });
+}
+
 fn set_mode(w: &Weak<App>, mode: String, demo: bool) {
     let Some(ui) = w.upgrade() else { return };
     let g = ui.global::<Vpn>();
-    if g.get_busy() || g.get_loading() || g.get_mode() == mode {
+    if g.get_busy() || g.get_loading() || g.get_testing() || g.get_mode() == mode {
         return;
     }
     g.set_busy(true);
@@ -212,7 +263,7 @@ fn set_mode(w: &Weak<App>, mode: String, demo: bool) {
 fn pick(w: &Weak<App>, name: String, kind: String, leaf: String, demo: bool) {
     let Some(ui) = w.upgrade() else { return };
     let g = ui.global::<Vpn>();
-    if g.get_busy() || g.get_loading() {
+    if g.get_busy() || g.get_loading() || g.get_testing() {
         return;
     }
     let group = g.get_group().to_string();
@@ -294,6 +345,11 @@ fn field_str(v: &Value, key: &str) -> String {
 }
 
 fn post_json(url: &str, body: &str, timeout: Duration) -> Result<(), String> {
+    post_json_value(url, body, timeout).map(|_| ())
+}
+
+/// POST 并返回统一响应里的 `data`（测延迟接口返回更新后的 options）。
+fn post_json_value(url: &str, body: &str, timeout: Duration) -> Result<Value, String> {
     let resp = ureq::post(url)
         .timeout(timeout)
         .set("Content-Type", "application/json")
@@ -305,12 +361,12 @@ fn post_json(url: &str, body: &str, timeout: Duration) -> Result<(), String> {
         let msg = v.get("error").and_then(|e| e.as_str()).unwrap_or(&text);
         return Err(msg.to_string());
     }
-    Ok(())
+    Ok(v.get("data").cloned().unwrap_or(Value::Null))
 }
 
 /// 预览用合成数据：结构与 /api/mihomo/options 一致。
 fn demo_payload(mode: &str) -> Value {
-    match mode {
+    let mut v = match mode {
         "direct" => json!({
             "mode": "direct",
             "group": "",
@@ -346,5 +402,17 @@ fn demo_payload(mode: &str) -> Value {
                 {"name": "🇬🇧 AA英国1 IPLC VIP2 网址:nnbin.com", "type": "Shadowsocks", "group": false, "leaf": "🇬🇧 AA英国1 IPLC VIP2 网址:nnbin.com", "current": false},
             ],
         }),
+    };
+
+    // 预览数据补一组固定延迟：0 = 超时，-1 = 未测；用于检查排序和颜色
+    let delays: &[i64] =
+        if mode == "global" { &[-1, 57, 58, 213, 132] } else { &[50, 89, 57, 50, 58, 213, 132, 88, 0, -1] };
+    if let Some(options) = v.get_mut("options").and_then(Value::as_array_mut) {
+        for (i, item) in options.iter_mut().enumerate() {
+            if let Some(obj) = item.as_object_mut() {
+                obj.insert("delay".to_string(), json!(delays.get(i).copied().unwrap_or(-1)));
+            }
+        }
     }
+    v
 }

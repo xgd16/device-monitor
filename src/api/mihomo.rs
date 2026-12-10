@@ -27,6 +27,15 @@ pub async fn set_mode(Json(body): Json<Value>) -> Json<Value> {
     }
 }
 
+/// `POST /api/mihomo/delay` — 测试当前顶层策略组的全部节点，返回带最新延迟的 options。
+pub async fn test_delay() -> Json<Value> {
+    match tokio::task::spawn_blocking(collector::mihomo::test_delay).await {
+        Ok(Ok(data)) => success(data),
+        Ok(Err(e)) => error(&format!("测试延迟失败: {e}")),
+        Err(e) => error(&format!("测试延迟失败: {e}")),
+    }
+}
+
 /// `POST /api/mihomo/select` — 在策略组里选节点，body `{ "group": "...", "name": "..." }`。
 pub async fn select_node(Json(body): Json<Value>) -> Json<Value> {
     let group = body.get("group").and_then(Value::as_str).unwrap_or("").trim().to_string();

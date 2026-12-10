@@ -12,6 +12,8 @@ use std::time::Duration;
 
 const DEFAULT_CONTROLLER: &str = "http://192.168.1.110:9090";
 const SUBSCRIPTION_LAST_UPDATE_PATH: &str = "/etc/mihomo/.last_subscription_update";
+/// 与订阅脚本一致的测速地址（cp.cloudflare.com/generate_204，已按 query 转义）
+const DELAY_TEST_QUERY: &str = "url=http%3A%2F%2Fcp.cloudflare.com%2Fgenerate_204&timeout=3000";
 
 pub fn subscription_last_update() -> i64 {
     std::fs::read_to_string(SUBSCRIPTION_LAST_UPDATE_PATH).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0)
@@ -243,15 +245,23 @@ fn connect_with_timeout(host: &str, port: u16, budget: Duration) -> Result<TcpSt
 ///
 /// 与采集共用同一套超时 TCP：**绝不用无超时的 connect**（见 connect_with_timeout）。
 fn request(controller: &str, method: &str, path: &str, body: Option<&str>) -> Result<String, String> {
+    request_timeout(controller, method, path, body, Duration::from_millis(1200))
+}
+
+/// 同 `request`，但允许长耗时请求（测延迟时控制器要并发测完整个组）。
+fn request_timeout(
+    controller: &str,
+    method: &str,
+    path: &str,
+    body: Option<&str>,
+    budget: Duration,
+) -> Result<String, String> {
     let (host, port, base_path) = parse_http_url(controller)?;
     let full_path = if base_path == "/" { path.to_string() } else { format!("{}{}", base_path, path) };
-    let mut stream = connect_with_timeout(&host, port, Duration::from_millis(1200))?;
-    stream
-        .set_read_timeout(Some(Duration::from_millis(1200)))
-        .map_err(|e| format!("set read timeout failed: {}", e))?;
-    stream
-        .set_write_timeout(Some(Duration::from_millis(1200)))
-        .map_err(|e| format!("set write timeout failed: {}", e))?;
+    let connect_budget = budget.min(Duration::from_secs(3));
+    let mut stream = connect_with_timeout(&host, port, connect_budget)?;
+    stream.set_read_timeout(Some(budget)).map_err(|e| format!("set read timeout failed: {}", e))?;
+    stream.set_write_timeout(Some(budget)).map_err(|e| format!("set write timeout failed: {}", e))?;
 
     let mut req = format!(
         "{} {} HTTP/1.1\r\nHost: {}\r\nAccept: application/json\r\nConnection: close\r\n",
@@ -310,6 +320,36 @@ pub fn options() -> Result<Value, String> {
     Ok(options_payload(proxy_map, &mode))
 }
 
+/// 触发一次当前顶层策略组的延迟测试（mihomo 并发测全组），返回更新后的 options。
+pub fn test_delay() -> Result<Value, String> {
+    let controller = controller_url();
+    let configs = get_json(&controller, "/configs")?;
+    let mode = str_field(&configs, "mode");
+    if mode == "direct" {
+        return Err("直连模式没有可测试的代理节点".to_string());
+    }
+
+    let proxies = get_json(&controller, "/proxies")?;
+    let proxy_map = proxies
+        .get("proxies")
+        .and_then(Value::as_object)
+        .ok_or_else(|| "mihomo /proxies missing proxies".to_string())?;
+    let group = pick_root_group(proxy_map, &mode);
+    if group.is_empty() {
+        return Err("没有可测试的策略组".to_string());
+    }
+    if !proxy_map.get(&group).is_some_and(is_group) {
+        return Err(format!("{group} 不是策略组"));
+    }
+
+    // 20s 预算：3s/节点的小组并发测速通常 3–5s 完成
+    let path = format!("/group/{}/delay?{}", encode_path_segment(&group), DELAY_TEST_QUERY);
+    request_timeout(&controller, "GET", &path, None, Duration::from_secs(20))?;
+
+    // 重读 /proxies：组的 history 已被测速更新，options 会带上新 delay
+    options()
+}
+
 fn direct_options_payload(mode: &str) -> Value {
     json!({
         "mode": mode,
@@ -343,6 +383,16 @@ fn leaf_of(proxy_map: &serde_json::Map<String, Value>, start: &str) -> String {
     }
 }
 
+/// 最近一次健康检查的延迟（ms）：0 = 超时，None = 还没测过。
+fn history_delay(proxy: Option<&Value>) -> Option<i64> {
+    proxy
+        .and_then(|p| p.get("history"))
+        .and_then(Value::as_array)
+        .and_then(|h| h.last())
+        .and_then(|e| e.get("delay"))
+        .and_then(Value::as_i64)
+}
+
 fn options_payload(proxy_map: &serde_json::Map<String, Value>, mode: &str) -> Value {
     let path = resolve_active_proxy(proxy_map, mode);
     let group_name = path.root_group;
@@ -364,12 +414,17 @@ fn options_payload(proxy_map: &serde_json::Map<String, Value>, mode: &str) -> Va
                         if is_group { proxy.map(|p| str_field(p, "now")).unwrap_or_default() } else { String::new() };
                     // 策略组可能嵌套（Proxy → 自动选择 → 节点），列表副文案要显示最终叶子
                     let leaf = if is_group { leaf_of(proxy_map, name) } else { name.to_string() };
+                    // 组自身的历史延迟优先；没有就退回当前叶子的延迟（全新启动时组还没测过）
+                    let delay = history_delay(proxy)
+                        .or_else(|| if is_group { history_delay(proxy_map.get(&leaf)) } else { None })
+                        .unwrap_or(-1);
                     json!({
                         "name": name,
                         "type": kind,
                         "group": is_group,
                         "now": now,
                         "leaf": leaf,
+                        "delay": delay,
                         "current": name == current.as_str(),
                     })
                 })
@@ -511,9 +566,9 @@ mod tests {
             "自动选择": {"type": "URLTest", "now": "SG1", "all": ["HK", "SG1", "SG2"]},
             "故障转移": {"type": "Fallback", "now": "SG2", "all": ["SG1", "SG2"]},
             "DIRECT": {"type": "Direct"},
-            "HK": {"type": "Shadowsocks"},
-            "SG1": {"type": "Shadowsocks"},
-            "SG2": {"type": "Shadowsocks"},
+            "HK": {"type": "Shadowsocks", "history": [{"time": "t1", "delay": 120}]},
+            "SG1": {"type": "Shadowsocks", "history": [{"time": "t1", "delay": 45}]},
+            "SG2": {"type": "Shadowsocks", "history": [{"time": "t1", "delay": 0}]},
         })
         .as_object()
         .unwrap()
@@ -595,11 +650,16 @@ mod tests {
         assert_eq!(auto["group"].as_bool(), Some(true));
         assert_eq!(auto["now"].as_str(), Some("SG1"));
         assert_eq!(auto["leaf"].as_str(), Some("SG1"));
+        // 组没有自己的 history 时退回当前叶子的延迟
+        assert_eq!(auto["delay"].as_i64(), Some(45));
         assert_eq!(auto["current"].as_bool(), Some(false));
+        let fallback = opts.iter().find(|o| o["name"].as_str() == Some("故障转移")).unwrap();
+        assert_eq!(fallback["delay"].as_i64(), Some(0), "叶子 history 为 0 = 超时");
         let hk = opts.iter().find(|o| o["name"].as_str() == Some("HK")).unwrap();
         assert_eq!(hk["current"].as_bool(), Some(true));
         assert_eq!(hk["group"].as_bool(), Some(false));
         assert_eq!(hk["leaf"].as_str(), Some("HK"));
+        assert_eq!(hk["delay"].as_i64(), Some(120));
     }
 
     #[test]

@@ -368,12 +368,16 @@ export struct VpnNode {
     kind: string,
     // 策略组当前叶子（节点行为空）
     leaf: string,
+    // 最近一次延迟（ms）：>0 有效，0 = 超时，-1 = 还没测过
+    delay: int,
 }
 
 export global Vpn {
     in-out property <bool> visible: false;
     in-out property <bool> loading: false;
     in-out property <bool> busy: false;
+    // 延迟测试中：与 busy 分开，底部提示和按钮文案不同
+    in-out property <bool> testing: false;
     in-out property <string> error: "";
     // rule / global / direct
     in-out property <string> mode: "rule";
@@ -388,6 +392,7 @@ export global Vpn {
     callback open-vpn();
     callback close-vpn();
     callback reload();
+    callback test-delay();
     callback set-mode(string);
     // name（控制器原始名）、kind（策略组类型）、leaf（策略组当前叶子）
     callback pick-node(string, string, string);
