@@ -3,7 +3,7 @@
 // 中舱：天气 + 电池；右舱：时间进度 + 世界时钟。
 import { Theme } from "theme.slint";
 import { Sys, Clk, Ui } from "data.slint";
-import { RingGauge, Mono, SheetHead, Meter } from "widgets.slint";
+import { FlipText, RingGauge, Mono, SheetHead, Meter } from "widgets.slint";
 
 export component PageClock inherits Rectangle {
     in property <int> idx: 2;
@@ -45,18 +45,28 @@ export component PageClock inherits Rectangle {
         width: 420px;
         title: "本机时刻";
     }
-    hh := Mono {
+    hh1 := FlipText {
         x: 0px;
         y: 18px;
-        text: Clk.hh;
+        text: Clk.hh1;
         font-size: 100px;
         height: 100px;
-        vertical-alignment: TextVerticalAlignment.center;
         font-weight: 700;
-        color: Theme.emphasis;
+        ink: Theme.emphasis;
+        animate-enabled: Ui.page == root.idx;
+    }
+    hh2 := FlipText {
+        x: hh1.x + hh1.width;
+        y: 18px;
+        text: Clk.hh2;
+        font-size: 100px;
+        height: 100px;
+        font-weight: 700;
+        ink: Theme.emphasis;
+        animate-enabled: Ui.page == root.idx;
     }
     colon := Mono {
-        x: hh.x + hh.preferred-width + 1px;
+        x: hh2.x + hh2.width + 1px;
         y: 18px;
         text: ":";
         font-size: 100px;
@@ -65,25 +75,45 @@ export component PageClock inherits Rectangle {
         font-weight: 700;
         color: Theme.emphasis;
     }
-    mm := Mono {
+    mm1 := FlipText {
         x: colon.x + colon.preferred-width + 1px;
         y: 18px;
-        text: Clk.mm;
+        text: Clk.mm1;
         font-size: 100px;
         height: 100px;
-        vertical-alignment: TextVerticalAlignment.center;
         font-weight: 700;
-        color: Theme.emphasis;
+        ink: Theme.emphasis;
+        animate-enabled: Ui.page == root.idx;
     }
-    Mono {
-        x: mm.x + mm.preferred-width + 10px;
+    mm2 := FlipText {
+        x: mm1.x + mm1.width;
+        y: 18px;
+        text: Clk.mm2;
+        font-size: 100px;
+        height: 100px;
+        font-weight: 700;
+        ink: Theme.emphasis;
+        animate-enabled: Ui.page == root.idx;
+    }
+    ss1 := FlipText {
+        x: mm2.x + mm2.width + 10px;
         y: 68px;
-        text: Clk.ss;
+        text: Clk.ss1;
         font-size: 26px;
         height: 26px;
-        vertical-alignment: TextVerticalAlignment.center;
         font-weight: 700;
-        color: Theme.accent;
+        ink: Theme.accent;
+        animate-enabled: Ui.page == root.idx;
+    }
+    ss2 := FlipText {
+        x: ss1.x + ss1.width;
+        y: 68px;
+        text: Clk.ss2;
+        font-size: 26px;
+        height: 26px;
+        font-weight: 700;
+        ink: Theme.accent;
+        animate-enabled: Ui.page == root.idx;
     }
     Text {
         x: 0px;
@@ -187,15 +217,15 @@ export component PageClock inherits Rectangle {
         font-family: Theme.font-body;
         vertical-alignment: TextVerticalAlignment.center;
     }
-    Mono {
+    FlipText {
         x: 30px;
         y: 336px;
         height: 16px;
         text: Clk.sun-rise;
         font-size: 13px;
         font-weight: 700;
-        color: Theme.emphasis;
-        vertical-alignment: TextVerticalAlignment.center;
+        ink: Theme.emphasis;
+        animate-enabled: Ui.page == root.idx;
     }
     Text {
         x: 108px;
@@ -207,15 +237,15 @@ export component PageClock inherits Rectangle {
         font-family: Theme.font-body;
         vertical-alignment: TextVerticalAlignment.center;
     }
-    Mono {
+    FlipText {
         x: 138px;
         y: 336px;
         height: 16px;
         text: Clk.sun-set;
         font-size: 13px;
         font-weight: 700;
-        color: Theme.emphasis;
-        vertical-alignment: TextVerticalAlignment.center;
+        ink: Theme.emphasis;
+        animate-enabled: Ui.page == root.idx;
     }
     Mono {
         x: 214px;
@@ -270,18 +300,18 @@ export component PageClock inherits Rectangle {
         meta: Clk.w-note;
         meta-w: 96px;
     }
-    wtemp := Mono {
+    wtemp := FlipText {
         x: 433px;
         y: 24px;
         text: Clk.w-temp;
         font-size: 40px;
         height: 40px;
-        vertical-alignment: TextVerticalAlignment.center;
         font-weight: 700;
-        color: Clk.w-temp-c >= 35.0 ? Theme.error : (Clk.w-temp-c >= 28.0 ? Theme.warning : (Clk.w-temp-c <= 0.0 ? Theme.accent : Theme.emphasis));
+        ink: Clk.w-temp-c >= 35.0 ? Theme.error : (Clk.w-temp-c >= 28.0 ? Theme.warning : (Clk.w-temp-c <= 0.0 ? Theme.accent : Theme.emphasis));
+        animate-enabled: Ui.page == root.idx;
     }
     Text {
-        x: wtemp.x + wtemp.preferred-width + 4px;
+        x: wtemp.x + wtemp.width + 4px;
         y: 40px;
         text: "°C";
         font-size: 11px;
@@ -289,7 +319,7 @@ export component PageClock inherits Rectangle {
         font-family: Theme.font-body;
     }
     Text {
-        x: wtemp.x + wtemp.preferred-width + 30px;
+        x: wtemp.x + wtemp.width + 30px;
         y: 42px;
         width: 110px;
         text: Clk.w-desc;
@@ -372,6 +402,7 @@ export component PageClock inherits Rectangle {
         tint: Sys.bat-pct < 20 ? Theme.error : (Sys.bat-pct < 50 ? Theme.warning : Theme.emphasis);
         label: Sys.bat-str;
         sub: "电量 %";
+        animate-enabled: Ui.page == root.idx;
     }
     Text {
         x: 567px;
@@ -444,7 +475,7 @@ export component PageClock inherits Rectangle {
         color: Theme.muted;
         font-family: Theme.font-body;
     }
-    Mono {
+    FlipText {
         x: 433px;
         y: 310px;
         width: 104px;
@@ -452,8 +483,8 @@ export component PageClock inherits Rectangle {
         text: Sys.bat-chg-v;
         font-size: 11px;
         font-weight: 700;
-        color: Theme.fg;
-        vertical-alignment: TextVerticalAlignment.center;
+        ink: Theme.fg;
+        animate-enabled: Ui.page == root.idx;
     }
     Text {
         x: 541px;
@@ -463,7 +494,7 @@ export component PageClock inherits Rectangle {
         color: Theme.muted;
         font-family: Theme.font-body;
     }
-    Mono {
+    FlipText {
         x: 541px;
         y: 310px;
         width: 104px;
@@ -471,8 +502,8 @@ export component PageClock inherits Rectangle {
         text: Sys.bat-chg-i;
         font-size: 11px;
         font-weight: 700;
-        color: Theme.fg;
-        vertical-alignment: TextVerticalAlignment.center;
+        ink: Theme.fg;
+        animate-enabled: Ui.page == root.idx;
     }
     Text {
         x: 649px;
@@ -544,7 +575,7 @@ export component PageClock inherits Rectangle {
             pct: pr.pct;
             tint: Theme.emphasis;
         }
-        Mono {
+        FlipText {
             x: 244px;
             y: 0px;
             width: 52px;
@@ -552,9 +583,9 @@ export component PageClock inherits Rectangle {
             text: pr.pct-str + "%";
             font-size: 11px;
             font-weight: 700;
-            color: Theme.emphasis;
-            horizontal-alignment: TextHorizontalAlignment.right;
-            vertical-alignment: TextVerticalAlignment.center;
+            ink: Theme.emphasis;
+            h-align: TextHorizontalAlignment.right;
+            animate-enabled: Ui.page == root.idx;
         }
         Mono {
             x: 300px;
@@ -613,7 +644,7 @@ export component PageClock inherits Rectangle {
             horizontal-alignment: TextHorizontalAlignment.right;
             vertical-alignment: TextVerticalAlignment.center;
         }
-        Mono {
+        FlipText {
             x: 140px;
             y: 0px;
             width: 42px;
@@ -621,9 +652,9 @@ export component PageClock inherits Rectangle {
             text: w.time;
             font-size: 14px;
             font-weight: 700;
-            color: Theme.emphasis;
-            horizontal-alignment: TextHorizontalAlignment.right;
-            vertical-alignment: TextVerticalAlignment.center;
+            ink: Theme.emphasis;
+            h-align: TextHorizontalAlignment.right;
+            animate-enabled: Ui.page == root.idx;
         }
     }
     Mono {
@@ -662,18 +693,28 @@ export component PageClockP inherits Rectangle {
         width: 508px;
         title: "本机时刻";
     }
-    hh := Mono {
+    hh1 := FlipText {
         x: 0px;
         y: 28px;
-        text: Clk.hh;
+        text: Clk.hh1;
         font-size: 140px;
         height: 140px;
-        vertical-alignment: TextVerticalAlignment.center;
         font-weight: 700;
-        color: Theme.emphasis;
+        ink: Theme.emphasis;
+        animate-enabled: Ui.page == root.idx;
+    }
+    hh2 := FlipText {
+        x: hh1.x + hh1.width;
+        y: 28px;
+        text: Clk.hh2;
+        font-size: 140px;
+        height: 140px;
+        font-weight: 700;
+        ink: Theme.emphasis;
+        animate-enabled: Ui.page == root.idx;
     }
     colon := Mono {
-        x: hh.x + hh.preferred-width + 2px;
+        x: hh2.x + hh2.width + 2px;
         y: 28px;
         text: ":";
         font-size: 140px;
@@ -682,25 +723,45 @@ export component PageClockP inherits Rectangle {
         font-weight: 700;
         color: Theme.emphasis;
     }
-    mm := Mono {
+    mm1 := FlipText {
         x: colon.x + colon.preferred-width + 2px;
         y: 28px;
-        text: Clk.mm;
+        text: Clk.mm1;
         font-size: 140px;
         height: 140px;
-        vertical-alignment: TextVerticalAlignment.center;
         font-weight: 700;
-        color: Theme.emphasis;
+        ink: Theme.emphasis;
+        animate-enabled: Ui.page == root.idx;
     }
-    Mono {
-        x: mm.x + mm.preferred-width + 14px;
+    mm2 := FlipText {
+        x: mm1.x + mm1.width;
+        y: 28px;
+        text: Clk.mm2;
+        font-size: 140px;
+        height: 140px;
+        font-weight: 700;
+        ink: Theme.emphasis;
+        animate-enabled: Ui.page == root.idx;
+    }
+    ss1 := FlipText {
+        x: mm2.x + mm2.width + 14px;
         y: 96px;
-        text: Clk.ss;
+        text: Clk.ss1;
         font-size: 34px;
         height: 34px;
-        vertical-alignment: TextVerticalAlignment.center;
         font-weight: 700;
-        color: Theme.accent;
+        ink: Theme.accent;
+        animate-enabled: Ui.page == root.idx;
+    }
+    ss2 := FlipText {
+        x: ss1.x + ss1.width;
+        y: 96px;
+        text: Clk.ss2;
+        font-size: 34px;
+        height: 34px;
+        font-weight: 700;
+        ink: Theme.accent;
+        animate-enabled: Ui.page == root.idx;
     }
     Text {
         x: 0px;
@@ -769,18 +830,18 @@ export component PageClockP inherits Rectangle {
         meta: Sys.bat-pill;
         meta-w: 64px;
     }
-    wtemp := Mono {
+    wtemp := FlipText {
         x: 0px;
         y: 332px;
         text: Clk.w-temp;
         font-size: 40px;
         height: 40px;
-        vertical-alignment: TextVerticalAlignment.center;
         font-weight: 700;
-        color: Clk.w-temp-c >= 35.0 ? Theme.error : (Clk.w-temp-c >= 28.0 ? Theme.warning : (Clk.w-temp-c <= 0.0 ? Theme.accent : Theme.emphasis));
+        ink: Clk.w-temp-c >= 35.0 ? Theme.error : (Clk.w-temp-c >= 28.0 ? Theme.warning : (Clk.w-temp-c <= 0.0 ? Theme.accent : Theme.emphasis));
+        animate-enabled: Ui.page == root.idx;
     }
     Text {
-        x: wtemp.x + wtemp.preferred-width + 5px;
+        x: wtemp.x + wtemp.width + 5px;
         y: 348px;
         text: "°C";
         font-size: 12px;
@@ -788,7 +849,7 @@ export component PageClockP inherits Rectangle {
         font-family: Theme.font-body;
     }
     Text {
-        x: wtemp.x + wtemp.preferred-width + 34px;
+        x: wtemp.x + wtemp.width + 34px;
         y: 352px;
         text: Clk.w-desc;
         font-size: 13px;
@@ -847,6 +908,7 @@ export component PageClockP inherits Rectangle {
         tint: Sys.bat-pct < 20 ? Theme.error : (Sys.bat-pct < 50 ? Theme.warning : Theme.emphasis);
         label: Sys.bat-str;
         sub: "电量 %";
+        animate-enabled: Ui.page == root.idx;
     }
     Text {
         x: 396px;
@@ -921,7 +983,7 @@ export component PageClockP inherits Rectangle {
             pct: pr.pct;
             tint: Theme.emphasis;
         }
-        Mono {
+        FlipText {
             x: 348px;
             y: 0px;
             width: 66px;
@@ -929,9 +991,9 @@ export component PageClockP inherits Rectangle {
             text: pr.pct-str + "%";
             font-size: 11px;
             font-weight: 700;
-            color: Theme.emphasis;
-            horizontal-alignment: TextHorizontalAlignment.right;
-            vertical-alignment: TextVerticalAlignment.center;
+            ink: Theme.emphasis;
+            h-align: TextHorizontalAlignment.right;
+            animate-enabled: Ui.page == root.idx;
         }
         Mono {
             x: 420px;
@@ -991,7 +1053,7 @@ export component PageClockP inherits Rectangle {
             horizontal-alignment: TextHorizontalAlignment.right;
             vertical-alignment: TextVerticalAlignment.center;
         }
-        Mono {
+        FlipText {
             x: 168px;
             y: 0px;
             width: 78px;
@@ -999,9 +1061,9 @@ export component PageClockP inherits Rectangle {
             text: w.time;
             font-size: 15px;
             font-weight: 700;
-            color: Theme.emphasis;
-            horizontal-alignment: TextHorizontalAlignment.right;
-            vertical-alignment: TextVerticalAlignment.center;
+            ink: Theme.emphasis;
+            h-align: TextHorizontalAlignment.right;
+            animate-enabled: Ui.page == root.idx;
         }
     }
     Rectangle {
@@ -1061,15 +1123,15 @@ export component PageClockP inherits Rectangle {
         font-family: Theme.font-body;
         vertical-alignment: TextVerticalAlignment.center;
     }
-    Mono {
+    FlipText {
         x: 30px;
         y: 932px;
         height: 16px;
         text: Clk.sun-rise;
         font-size: 14px;
         font-weight: 700;
-        color: Theme.emphasis;
-        vertical-alignment: TextVerticalAlignment.center;
+        ink: Theme.emphasis;
+        animate-enabled: Ui.page == root.idx;
     }
     Text {
         x: 120px;
@@ -1081,15 +1143,15 @@ export component PageClockP inherits Rectangle {
         font-family: Theme.font-body;
         vertical-alignment: TextVerticalAlignment.center;
     }
-    Mono {
+    FlipText {
         x: 150px;
         y: 932px;
         height: 16px;
         text: Clk.sun-set;
         font-size: 14px;
         font-weight: 700;
-        color: Theme.emphasis;
-        vertical-alignment: TextVerticalAlignment.center;
+        ink: Theme.emphasis;
+        animate-enabled: Ui.page == root.idx;
     }
     Mono {
         x: 240px;

@@ -2,7 +2,7 @@
 name = "device-monitor-panel"
 version = "0.1.0"
 edition = "2024"
-description = "GPU 加速物理屏仪表（Slint + femtovg），消费本机 device-monitor API"
+description = "GPU 加速物理屏仪表（Slint + Skia Vulkan），消费本机 device-monitor API"
 # 本包有两个 bin（面板 + 过渡 splash）：`cargo run -p device-monitor-panel` 默认跑面板，
 # 与 cargo 的歧义提示一致；预览命令不用再手写 --bin。
 default-run = "device-monitor-panel"
@@ -33,7 +33,7 @@ slint = { version = "1.18.1", default-features = false, features = [
     "compat-1-18",
     "accessibility",
     "backend-winit",
-    "renderer-femtovg",
+    "renderer-skia",
 ] }
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
@@ -43,7 +43,7 @@ slint = { version = "1.18.1", default-features = false, features = [
     "accessibility",
     "backend-linuxkms",
     "backend-linuxkms-libinput",
-    "renderer-femtovg",
+    "renderer-skia-vulkan",
 ] }
 # splash 的 DRM master/dumb buffer/set_crtc（已随 linuxkms 后端进锁文件，无新下载）
 drm = "0.14"

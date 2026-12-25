@@ -172,6 +172,10 @@ component ApRow inherits Rectangle {
     }
 
     opacity: ta.pressed ? 0.82 : 1.0;
+    animate opacity {
+        duration: 140ms;
+        easing: ease-out;
+    }
 }
 
 // 键盘键：label 为目标字符（字母层是小写，显示层按 shift 转大写）
@@ -208,6 +212,10 @@ component Key inherits Rectangle {
         }
     }
     opacity: root.usable ? (ta.pressed ? 0.72 : 1.0) : 0.4;
+    animate opacity {
+        duration: 120ms;
+        easing: ease-out;
+    }
 }
 
 // 等宽键盘行：letters=true 时按 shift 显示大写
@@ -231,6 +239,10 @@ component KeyRow inherits HorizontalLayout {
 export component WifiOverlay inherits Rectangle {
     width: 100%;
     height: 100%;
+
+    // 打开/关闭淡入淡出 + 面板 18px 上滑：presence 由 App 侧动画驱动，外层 Clip 负责收起
+    in property <float> presence: 1.0;
+    opacity: root.presence;
 
     property <length> cw: Ui.portrait ? 512px : 1142px;
     property <length> ch: Ui.portrait ? 1142px : 512px;
@@ -303,7 +315,7 @@ export component WifiOverlay inherits Rectangle {
 
     Rectangle {
         x: (parent.width - self.width) / 2;
-        y: (parent.height - self.height) / 2;
+        y: (parent.height - self.height) / 2 + (1.0 - root.presence) * 18px;
         width: root.cw;
         height: root.ch;
         border-radius: 6px;
@@ -370,6 +382,11 @@ export component WifiOverlay inherits Rectangle {
             background: Theme.card-alt;
             border-width: 1px;
             border-color: Theme.border;
+            opacity: close-ta.pressed ? 0.65 : 1.0;
+            animate opacity {
+                duration: 140ms;
+                easing: ease-out;
+            }
             Text {
                 x: 0px;
                 width: 100%;
@@ -420,6 +437,11 @@ export component WifiOverlay inherits Rectangle {
                 background: Wifi.scanning ? Theme.card-alt : Theme.emphasis.with-alpha(0.08);
                 border-width: 1px;
                 border-color: Wifi.scanning ? Theme.border : Theme.emphasis.with-alpha(0.55);
+                opacity: scan-ta.pressed ? 0.72 : 1.0;
+                animate opacity {
+                    duration: 140ms;
+                    easing: ease-out;
+                }
                 Text {
                     x: 0px;
                     width: 100%;

@@ -32,12 +32,17 @@ component VpnModeSeg inherits Rectangle {
         horizontal-alignment: TextHorizontalAlignment.center;
         vertical-alignment: TextVerticalAlignment.center;
     }
-    if root.selected : Rectangle {
+    Rectangle {
         x: 14px;
         y: parent.height - 3px;
         width: parent.width - 28px;
         height: 3px;
         background: Theme.emphasis;
+        opacity: root.selected ? 1.0 : 0.0;
+        animate opacity {
+            duration: 160ms;
+            easing: ease-out;
+        }
     }
     ta := TouchArea {
         enabled: !Vpn.busy && !Vpn.loading && !Vpn.testing;
@@ -46,6 +51,10 @@ component VpnModeSeg inherits Rectangle {
         }
     }
     opacity: (Vpn.busy || Vpn.loading || Vpn.testing) ? 0.55 : (ta.pressed ? 0.80 : 1.0);
+    animate opacity {
+        duration: 140ms;
+        easing: ease-out;
+    }
 }
 
 // 节点 / 策略组行：左侧名称，右侧副文案；当前项行底 + 左主墨条。
@@ -127,11 +136,19 @@ component VpnRow inherits Rectangle {
         }
     }
     opacity: ((Vpn.busy || Vpn.testing) ? 0.55 : 1.0) * (ta.pressed ? 0.75 : 1.0);
+    animate opacity {
+        duration: 140ms;
+        easing: ease-out;
+    }
 }
 
 export component VpnOverlay inherits Rectangle {
     width: 100%;
     height: 100%;
+
+    // 打开/关闭淡入淡出 + 面板 18px 上滑：presence 由 App 侧动画驱动，外层 Clip 负责收起
+    in property <float> presence: 1.0;
+    opacity: root.presence;
 
     property <length> pad: Ui.portrait ? 22px : 24px;
     property <length> sw: Ui.portrait ? 508px : 900px;
@@ -170,7 +187,7 @@ export component VpnOverlay inherits Rectangle {
     // ── 面板 ──
     Rectangle {
         x: (root.width - root.sw) / 2;
-        y: (root.height - root.sh) / 2;
+        y: (root.height - root.sh) / 2 + (1.0 - root.presence) * 18px;
         width: root.sw;
         height: root.sh;
         // 深色主题下 card 与面板底都是纯黑；弹窗用 card-alt 抬起一层，避免和遮罩糊成一片
@@ -238,6 +255,10 @@ export component VpnOverlay inherits Rectangle {
                 }
             }
             opacity: close-ta.pressed ? 0.65 : 1.0;
+            animate opacity {
+                duration: 140ms;
+                easing: ease-out;
+            }
         }
 
         Text {
@@ -392,6 +413,10 @@ export component VpnOverlay inherits Rectangle {
                 }
             }
             opacity: test-ta.pressed ? 0.65 : 1.0;
+            animate opacity {
+                duration: 140ms;
+                easing: ease-out;
+            }
         }
 
         // ── 节点列表（ListView 自带触摸惯性滚动）──
@@ -517,6 +542,10 @@ export component VpnOverlay inherits Rectangle {
                 }
             }
             opacity: retry-ta.pressed ? 0.65 : 1.0;
+            animate opacity {
+                duration: 140ms;
+                easing: ease-out;
+            }
         }
     }
 }

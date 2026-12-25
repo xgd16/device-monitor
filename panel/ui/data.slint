@@ -246,6 +246,13 @@ export global Clk {
     in-out property <string> hh: "--";
     in-out property <string> mm: "--";
     in-out property <string> ss: "--";
+    // 逐位数字（老式翻页钟：只有发生变化的位翻动）
+    in-out property <string> hh1: "-";
+    in-out property <string> hh2: "-";
+    in-out property <string> mm1: "-";
+    in-out property <string> mm2: "-";
+    in-out property <string> ss1: "-";
+    in-out property <string> ss2: "-";
     in-out property <string> date-line: "--";
     in-out property <string> meta1: "--";
     in-out property <string> meta2: "--";
@@ -307,11 +314,9 @@ export global Ui {
     // LiveDot 呼吸相位（Rust tick 每秒推进，同上）
     in-out property <float> live-pulse: 0.9;
 
-    // 触摸调试探针：十字光标跟随最近触点，probe 回调把坐标写进 panel.log
-    in-out property <bool> touch-probe: false;
-    in-out property <length> probe-x: 0px;
-    in-out property <length> probe-y: 0px;
-    callback probe(float, float, string);
+    // 翻页动画开始通知：Rust 侧在动画期间挂起后台 UI 更新，结束后统一落最新数据。
+    // Skia/wgpu 每次重绘都是整屏重画，动画帧撞上后台刷新会掉 vsync。
+    callback page-changed();
 
     // ── 电源操作（设置页「系统与电源」卡）──
     // 待确认动作："" = 无弹窗；"reboot" / "poweroff" = 确认层已打开。
@@ -324,13 +329,19 @@ export global Ui {
     callback power-confirm(string);
 
     public function go(i: int) {
-        page = Math.max(0, Math.min(i, page-count - 1));
+        let np = Math.max(0, Math.min(i, page-count - 1));
+        if (np != page) {
+            page = np;
+            page-changed();
+        }
     }
     public function next() {
         page = page + 1 >= page-count ? 0 : page + 1;
+        page-changed();
     }
     public function prev() {
         page = page <= 0 ? page-count - 1 : page - 1;
+        page-changed();
     }
     callback toggle-theme();
     // 设置页手动选方向（true=竖屏）：设备上写 settings 表 display.orientation 后退出重启；

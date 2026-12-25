@@ -224,6 +224,12 @@ static TARGET_CHARGE_CURRENT_UA: AtomicU32 = AtomicU32::new(0);
 static QC_LABEL: OnceLock<Mutex<String>> = OnceLock::new();
 /// 本次插入充电器的时刻，用于决定 QC 认证日志的重试窗口。
 static PLUG_INSTANT: OnceLock<Mutex<Option<std::time::Instant>>> = OnceLock::new();
+/// 本次插入时的系统 uptime（秒）：只接受这之后产生的 HVDCP 日志，避免把
+/// 上一次 QC 充电器在 15 分钟窗口内的旧日志误算到本次插入上。
+/// None = 服务启动时已插着充电器，允许用 15 分钟窗口恢复上次结论。
+static PLUG_UPTIME: OnceLock<Mutex<Option<f64>>> = OnceLock::new();
+/// 是否已经读过一次充电状态；用于区分「服务启动时已插电」与真实新插入。
+static CHARGING_SAMPLED: AtomicBool = AtomicBool::new(false);
 /// 振动模式的后台线程句柄
 static VIBRATE_HANDLE: Mutex<Option<thread::JoinHandle<()>>> = Mutex::new(None);
 
@@ -487,21 +493,38 @@ fn plug_instant() -> &'static Mutex<Option<std::time::Instant>> {
     PLUG_INSTANT.get_or_init(|| Mutex::new(None))
 }
 
+fn plug_uptime() -> &'static Mutex<Option<f64>> {
+    PLUG_UPTIME.get_or_init(|| Mutex::new(None))
+}
+
+fn clear_qc_label() {
+    if let Ok(mut g) = qc_label_store().lock() {
+        g.clear();
+    }
+}
+
+fn read_uptime_secs() -> f64 {
+    std::fs::read_to_string("/proc/uptime")
+        .ok()
+        .and_then(|s| s.split_whitespace().next().and_then(|v| v.parse().ok()))
+        .unwrap_or(0.0)
+}
+
 /// 解析内核日志里 qcom_smbx 的 HVDCP 认证结论：
 /// 成功 `... HVDCP 3.0 adapter detected, input current limit set to ...`，
 /// 失败 `... HVDCP: no quick charge adapter detected`。
-/// 取窗口内**最后一条** HVDCP 记录（成功/失败都算），这样拔出再插普通充电器
-/// 也会被"无快充"那条覆盖掉；窗口放宽到 15 分钟，服务重启后仍能恢复上次结论。
-fn refresh_qc_label() {
+///
+/// 取窗口内**最后一条** HVDCP 记录（成功/失败都算）。`after_uptime` 为
+/// Some 时只认本次插入之后的内核日志（允许 1 秒时钟余量），防止刚拔掉
+/// QC 充电器再插电脑/普通充电器时复用上一次的 "HVDCP 3.0" 日志；None
+/// 用于服务重启恢复（15 分钟窗口）。
+fn refresh_qc_label(after_uptime: Option<f64>) {
     const WINDOW_S: f64 = 900.0;
     let text = std::process::Command::new("dmesg")
         .output()
         .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
         .unwrap_or_default();
-    let uptime: f64 = std::fs::read_to_string("/proc/uptime")
-        .ok()
-        .and_then(|s| s.split_whitespace().next().and_then(|v| v.parse().ok()))
-        .unwrap_or(0.0);
+    let uptime = read_uptime_secs();
 
     let mut last_ts = -1.0f64;
     let mut decision: Option<String> = None;
@@ -514,6 +537,11 @@ fn refresh_qc_label() {
         };
         let ts: f64 = line[open + 1..close].trim().parse().unwrap_or(-1.0);
         if ts < 0.0 || uptime - ts > WINDOW_S || ts < last_ts {
+            continue;
+        }
+        if let Some(min_ts) = after_uptime
+            && ts + 1.0 < min_ts
+        {
             continue;
         }
         last_ts = ts;
@@ -547,6 +575,11 @@ fn protocol_label(
         ChargeSource::Wireless => return "Qi".into(),
         ChargeSource::Wired => {}
     }
+    if matches!(usb_type_now, "SDP" | "CDP") {
+        // 数据端口（电脑 / 带数据线的充电口）不是 QC 快充；即使内核日志里
+        // 还留着上次 QC 充电器的 HVDCP 成功记录，也不能沿用。
+        return usb_type_now.to_string();
+    }
     if !qc.is_empty() {
         return qc.to_string();
     }
@@ -563,37 +596,61 @@ fn read_charging_state() -> ChargingState {
     let current_max_ua: u32 = read_sysfs(CHARGER_CURRENT_MAX).parse().unwrap_or(0);
     // pmi8998 的 online 只代表 USB 输入；无线充电要走 idt 节点
     let charger_online = read_sysfs(CHARGER_ONLINE) == "1";
+    let usb_type = read_sysfs(CHARGER_USB_TYPE);
+    let usb_type_now = parse_usb_type_now(&usb_type);
+    let is_data_port = matches!(usb_type_now.as_str(), "SDP" | "CDP");
     let source = charge::source(charger_online);
     let powered = source != ChargeSource::None;
+    let first_sample = !CHARGING_SAMPLED.swap(true, Ordering::Relaxed);
     let was_online = maybe_reapply_charge_mode(charger_online);
     if !powered {
         // 拔掉后清空，避免下次插普通充电器时残留上一次的 QC 标签
-        if let Ok(mut g) = qc_label_store().lock() {
-            g.clear();
-        }
+        clear_qc_label();
         if let Ok(mut g) = plug_instant().lock() {
+            *g = None;
+        }
+        if let Ok(mut g) = plug_uptime().lock() {
             *g = None;
         }
     } else if source != ChargeSource::Wired {
         // 无线充电没有 HVDCP 握手，QC 标签无意义，直接清掉
-        if let Ok(mut g) = qc_label_store().lock() {
-            g.clear();
-        }
-    } else if !was_online {
-        if let Ok(mut g) = plug_instant().lock() {
+        clear_qc_label();
+    } else {
+        // 服务启动时已经插着充电器：`maybe_reapply_charge_mode` 同样返回 false，
+        // 但这不是一次新的物理插入，允许按 15 分钟窗口恢复上次 HVDCP 结论。
+        let restarted_online = first_sample && !was_online;
+        let fresh_plug = !was_online && !restarted_online;
+        if !was_online && let Ok(mut g) = plug_instant().lock() {
             *g = Some(std::time::Instant::now());
         }
-        refresh_qc_label();
-    } else {
-        // HVDCP 握手要几秒才打日志：插上后 30s 内没拿到标签就每轮重试
-        let elapsed = plug_instant().lock().ok().and_then(|g| g.map(|t| t.elapsed().as_secs_f32())).unwrap_or(999.0);
-        let empty = qc_label_store().lock().map(|g| g.is_empty()).unwrap_or(false);
-        if empty && elapsed < 30.0 {
-            refresh_qc_label();
+        let mut fresh_uptime = None;
+        if fresh_plug {
+            let up = read_uptime_secs();
+            fresh_uptime = Some(up);
+            if let Ok(mut g) = plug_uptime().lock() {
+                *g = Some(up);
+            }
+            // 新插入先清掉上一次的 QC 结论，只接受插入之后的 HVDCP 内核日志
+            clear_qc_label();
+        }
+        if is_data_port {
+            // SDP/CDP 是数据口（电脑等），不可能走 QC2/QC3，清掉旧标签
+            clear_qc_label();
+        } else if fresh_plug {
+            refresh_qc_label(fresh_uptime);
+        } else if restarted_online {
+            refresh_qc_label(None);
+        } else {
+            // HVDCP 握手要几秒才打日志：插上后 30s 内没拿到标签就每轮重试
+            let elapsed =
+                plug_instant().lock().ok().and_then(|g| g.map(|t| t.elapsed().as_secs_f32())).unwrap_or(999.0);
+            let empty = qc_label_store().lock().map(|g| g.is_empty()).unwrap_or(false);
+            if empty && elapsed < 30.0 {
+                let after = plug_uptime().lock().ok().and_then(|g| *g);
+                refresh_qc_label(after);
+            }
         }
     }
-    let usb_type = read_sysfs(CHARGER_USB_TYPE);
-    let usb_type_now = parse_usb_type_now(&usb_type);
     let charge_mode = charge_mode_name(CHARGE_POWER_ONLY.load(Ordering::Relaxed));
 
     // 充电器侧（PMI8998 SMB2 输入侧，无线充电时无读数）
@@ -831,12 +888,36 @@ fn schedule_suspend() {
     });
 }
 
+/// 亮屏性能模式：设备长期插线、屏幕大部分时间熄灭，只在亮屏交互阶段解除调频限制——
+/// CPU 全部切 `performance`、GPU devfreq 最低频率抬到 520MHz（simple_ondemand 50ms
+/// 轮询 + 257MHz 起步会拖慢首帧）；熄屏恢复 `schedutil` 与 257MHz。
+/// 面板翻页动画的首帧延迟与掉帧对这两个调频很敏感，实测亮屏锁频后滑页可稳定 60fps。
+pub fn apply_perf_mode(screen_on: bool) {
+    let cpu_gov = if screen_on { "performance" } else { "schedutil" };
+    if let Ok(entries) = fs::read_dir("/sys/devices/system/cpu") {
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            // 只匹配 cpu0..cpu7，跳过 cpufreq/cpuidle 等目录
+            if name.len() > 3 && name.starts_with("cpu") && name[3..].chars().all(|c| c.is_ascii_digit()) {
+                let path = entry.path().join("cpufreq/scaling_governor");
+                if path.exists() {
+                    let _ = fs::write(&path, cpu_gov);
+                }
+            }
+        }
+    }
+    let gpu_min = if screen_on { "520000000" } else { "257000000" };
+    let _ = fs::write(format!("{}/min_freq", GPU_DEVFREQ), gpu_min);
+}
+
 /// 控制屏幕背光开关（熄屏时同步停掉触摸屏输入，避免黑屏误触）。
 /// 亮屏时取消待执行的 suspend；熄屏时延迟 3 秒进入 suspend。
 pub fn set_screen_power(on: bool) -> Result<(), String> {
     let was_on = screen_on();
     let val = if on { "0" } else { "4" };
     write_sysfs(&format!("{}/bl_power", BACKLIGHT), val)?;
+    apply_perf_mode(on);
     if let Err(e) = set_touch_inhibited(!on) {
         eprintln!("set_screen_power: 触摸屏{}失败: {e}", if on { "恢复" } else { "抑制" });
     }
@@ -1128,4 +1209,37 @@ pub fn play_speaker_test() -> Result<(), String> {
         )?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn 数据口不沿用旧的qc标签() {
+        // 回归：QC3 充电器拔掉后插到电脑（CDP/SDP），内核日志里还留着
+        // 15 分钟内的 "HVDCP 3.0 adapter detected"，不能把电脑显示成 QC3。
+        assert_eq!(
+            protocol_label("CDP", 1_500_000, 4_902_343, ChargeSource::Wired, "QC 3.0"),
+            "CDP"
+        );
+        assert_eq!(protocol_label("SDP", 500_000, 5_000_000, ChargeSource::Wired, "QC 3.0"), "SDP");
+    }
+
+    #[test]
+    fn dcp仍需用qc标签与升压判断() {
+        assert_eq!(
+            protocol_label("DCP", 3_000_000, 9_000_000, ChargeSource::Wired, "QC 3.0"),
+            "QC 3.0"
+        );
+        assert_eq!(protocol_label("DCP", 3_000_000, 9_000_000, ChargeSource::Wired, ""), "QC 快充");
+        assert_eq!(protocol_label("DCP", 1_500_000, 5_000_000, ChargeSource::Wired, ""), "DCP");
+    }
+
+    #[test]
+    fn usb_type_active_item_parsing() {
+        assert_eq!(parse_usb_type_now("Unknown SDP DCP [CDP]"), "CDP");
+        assert_eq!(parse_usb_type_now("Unknown SDP [DCP] CDP"), "DCP");
+        assert_eq!(parse_usb_type_now(""), "");
+    }
 }

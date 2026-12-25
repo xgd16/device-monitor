@@ -1,4 +1,4 @@
-//! device-monitor 物理屏面板（Slint + femtovg GPU 渲染）。
+//! device-monitor 物理屏面板（Slint + Skia Vulkan GPU 渲染）。
 //!
 //! 与旧 `--screen`（CPU 软绘 DRM 直绘）的关系：本进程是**独立面板**，
 //! 通过本机 REST API（device-monitor-server :3000）与 XTokenHub（:9192）取数，
@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 
 use chrono::{Datelike, Local, NaiveDate, TimeZone, Timelike};
 use serde_json::{Value, json};
-use slint::{ModelRc, VecModel, Weak};
+use slint::{Model, ModelRc, VecModel, Weak};
 
 slint::include_modules!();
 
@@ -63,6 +63,82 @@ static REFRESH_REQUESTED: AtomicBool = AtomicBool::new(false);
 /// 熄屏降负载：屏幕状态镜像（bl_power 事实源，true=亮）。
 /// 由 screen-watch 线程维护；tick / 轮询线程据此短路，熄屏期间零重绘零拉取。
 static SCREEN_ON: AtomicBool = AtomicBool::new(true);
+
+// ── 翻页动画期间的 UI 更新闸门 ────────────────────────────────────────────
+// Skia/wgpu（linuxkms）每次重绘都是整屏重画：后台 1Hz tick / 2s sys-poll / 15s token
+// 轮询 / WS 事件如果撞上 520ms 的翻页动画，这一帧就超过 16.7ms，丢掉 vsync 造成卡顿。
+// 动画期间所有后台 UI 更新只入队，动画结束后统一跑一遍（同一事件循环拍里合并成一次重绘）。
+const UI_TRANSITION_HOLD: Duration = Duration::from_millis(560);
+
+type PendingUiUpdate = Box<dyn FnOnce(&App) + Send + 'static>;
+
+struct UiGate {
+    until: Option<Instant>,
+    pending: Vec<PendingUiUpdate>,
+}
+
+static UI_GATE: Mutex<UiGate> = Mutex::new(UiGate { until: None, pending: Vec::new() });
+
+/// 后台线程 → UI 事件循环的统一下发口：翻页动画期间先挂起，其余时间直投。
+pub(crate) trait UiInEventLoop {
+    fn ui_in_event_loop<F>(&self, func: F) -> Result<(), slint::EventLoopError>
+    where
+        F: FnOnce(&App) + Send + 'static;
+}
+
+impl UiInEventLoop for Weak<App> {
+    fn ui_in_event_loop<F>(&self, func: F) -> Result<(), slint::EventLoopError>
+    where
+        F: FnOnce(&App) + Send + 'static,
+    {
+        {
+            let mut gate = UI_GATE.lock().unwrap_or_else(|p| p.into_inner());
+            if gate.until.is_some_and(|until| Instant::now() < until) {
+                gate.pending.push(Box::new(func));
+                return Ok(());
+            }
+        }
+        self.upgrade_in_event_loop(move |ui| func(&ui))
+    }
+}
+
+fn ui_transition_active() -> bool {
+    let gate = UI_GATE.lock().unwrap_or_else(|p| p.into_inner());
+    gate.until.is_some_and(|until| Instant::now() < until)
+}
+
+fn begin_ui_transition(w: &Weak<App>) {
+    {
+        let mut gate = UI_GATE.lock().unwrap_or_else(|p| p.into_inner());
+        gate.until = Some(Instant::now() + UI_TRANSITION_HOLD);
+    }
+    let w = w.clone();
+    slint::Timer::single_shot(UI_TRANSITION_HOLD + Duration::from_millis(20), move || {
+        flush_ui_transition(w);
+    });
+}
+
+fn flush_ui_transition(w: Weak<App>) {
+    let pending: Vec<PendingUiUpdate> = {
+        let mut gate = UI_GATE.lock().unwrap_or_else(|p| p.into_inner());
+        if gate.until.is_some_and(|until| Instant::now() < until) {
+            // 期间又翻了一页：等最新那次定时器来收尾
+            return;
+        }
+        gate.until = None;
+        std::mem::take(&mut gate.pending)
+    };
+    w.upgrade_in_event_loop(move |ui| {
+        for update in pending {
+            update(&ui);
+        }
+        // 动画期间跳过的 1s tick 在这里补一拍，时钟/TPS 曲线立即追上
+        if ui.global::<Ui>().get_screen_on() {
+            tick_now(&ui);
+        }
+    })
+    .ok();
+}
 
 /// 亮度下限（%）：2% ≈ 41/2047，仍可见；再低在强光下等于黑屏，且触摸再也调不回来。
 const MIN_BRIGHTNESS: u32 = device_monitor_settings::MIN_BRIGHTNESS;
@@ -192,6 +268,8 @@ fn main() {
     // 此处尚无其他线程，设置是安全的。
     #[cfg(not(target_os = "macos"))]
     unsafe {
+        // LinuxKMS 只编入 Skia Vulkan 渲染器（GLES/femtovg 已移除）
+        std::env::set_var("SLINT_BACKEND", "linuxkms-skia-vulkan");
         if std::env::var_os("SLINT_SCALE_FACTOR").is_none() {
             std::env::set_var("SLINT_SCALE_FACTOR", "2");
         }
@@ -274,10 +352,16 @@ fn main() {
             let _ = device_monitor_settings::global().set_theme_dark(dark);
         });
     }
-    // 触摸调试探针：触点逻辑坐标落 panel.log（部署期诊断，代价可忽略）
-    app.global::<Ui>().on_probe(|x, y, kind| {
-        eprintln!("[touch-probe] {} {kind} x={x:.1} y={y:.1} (logical 1170x540)", now_stamp());
-    });
+    // 翻页动画开始：动画（520ms）期间挂起后台 UI 更新，结束后一次性补最新数据。
+    {
+        let w = weak.clone();
+        app.global::<Ui>().on_page_changed(move || {
+            if let Some(ui) = w.upgrade() {
+                tracing_or_log(&format!("翻页 → {}", ui.global::<Ui>().get_page()));
+            }
+            begin_ui_transition(&w);
+        });
+    }
 
     // 设置页手动选方向：设备上写 settings 后退出（启动器 ≤5s 按新方向重拉，KMS 旋转
     // 与触摸矩阵由启动器联动）；macOS 预览无 DRM/触摸牵挂，直接热切换布局便于预览。
@@ -375,7 +459,7 @@ fn main() {
                 if demo {
                     // 演示：API 不存在，本地翻转供预览
                     std::thread::sleep(Duration::from_millis(350));
-                    w.upgrade_in_event_loop(move |ui| {
+                    w.ui_in_event_loop(move |ui| {
                         let sys = ui.global::<Sys>();
                         sys.set_bt_on(enabled);
                         sys.set_bt_busy(false);
@@ -389,7 +473,7 @@ fn main() {
                         if let Ok(v) = fetch_json(&format!("{BASE}/network/bluetooth")) {
                             apply_bluetooth(&w, &v);
                         }
-                        w.upgrade_in_event_loop(move |ui| {
+                        w.ui_in_event_loop(move |ui| {
                             let sys = ui.global::<Sys>();
                             sys.set_bt_on(enabled);
                             sys.set_bt_busy(false);
@@ -398,7 +482,7 @@ fn main() {
                     }
                     Err(e) => {
                         tracing_or_log(&format!("蓝牙切换失败：{e}"));
-                        w.upgrade_in_event_loop(move |ui| {
+                        w.ui_in_event_loop(move |ui| {
                             let sys = ui.global::<Sys>();
                             sys.set_bt_busy(false);
                             sys.set_bt_error(e.into());
@@ -429,7 +513,7 @@ fn main() {
                 if demo {
                     // 演示：API 不存在，本地翻转供预览
                     std::thread::sleep(Duration::from_millis(350));
-                    w.upgrade_in_event_loop(move |ui| {
+                    w.ui_in_event_loop(move |ui| {
                         let sys = ui.global::<Sys>();
                         sys.set_gps_on(enabled);
                         sys.set_gps_busy(false);
@@ -443,7 +527,7 @@ fn main() {
                         if let Ok(v) = fetch_json(&format!("{BASE}/network/gps")) {
                             apply_gps(&w, &v);
                         }
-                        w.upgrade_in_event_loop(move |ui| {
+                        w.ui_in_event_loop(move |ui| {
                             let sys = ui.global::<Sys>();
                             sys.set_gps_on(enabled);
                             sys.set_gps_busy(false);
@@ -452,7 +536,7 @@ fn main() {
                     }
                     Err(e) => {
                         tracing_or_log(&format!("GPS 切换失败：{e}"));
-                        w.upgrade_in_event_loop(move |ui| {
+                        w.ui_in_event_loop(move |ui| {
                             let sys = ui.global::<Sys>();
                             sys.set_gps_busy(false);
                             sys.set_gps_error(e.into());
@@ -478,7 +562,7 @@ fn main() {
             std::thread::spawn(move || {
                 if let Err(e) = post_power(&action) {
                     tracing_or_log(&format!("电源操作 {action} 下发失败：{e}"));
-                    w.upgrade_in_event_loop(move |ui| {
+                    w.ui_in_event_loop(move |ui| {
                         let ui = ui.global::<Ui>();
                         ui.set_power_busy(false);
                         ui.set_power_error(e.into());
@@ -528,7 +612,7 @@ fn main() {
         std::thread::spawn(move || {
             if let Ok(v) = fetch_json(&format!("{BASE}/system/refresh")) {
                 let secs = jf(&v, "refresh_secs") as i32;
-                w.upgrade_in_event_loop(move |ui| {
+                w.ui_in_event_loop(move |ui| {
                     ui.global::<Sys>().set_refresh_secs(secs);
                 })
                 .ok();
@@ -570,8 +654,29 @@ pub(crate) fn fetch_json_timeout(url: &str, timeout: Duration) -> Result<Value, 
     Ok(v.get("data").cloned().unwrap_or(Value::Null))
 }
 
-fn model<T: 'static + Clone + 'static>(rows: Vec<T>) -> ModelRc<T> {
-    ModelRc::new(VecModel::from(rows))
+/// 原地复用已有 VecModel：逐行 diff，只对真正变化的行发 row_changed，尾部按需增删。
+/// 旧实现每次轮询都新建 ModelRc，Slint 会把整列 Repeater 行销毁重建——列表会闪、
+/// 滚动位置丢、柱状图每根柱也重新创建（导致高度过渡动画不生效）。只更新变化行后，
+/// 列表文字刷新无闪烁，柱/条的 animate 也建在持久的行元素上。
+pub(crate) fn sync_model<T: Clone + PartialEq + 'static>(current: ModelRc<T>, rows: Vec<T>) -> ModelRc<T> {
+    let Some(existing) = current.as_any().downcast_ref::<VecModel<T>>() else {
+        return ModelRc::new(VecModel::from(rows));
+    };
+    let old_len = existing.row_count();
+    let new_len = rows.len();
+    for (i, row) in rows.into_iter().enumerate() {
+        if i < old_len {
+            if existing.row_data(i).as_ref() != Some(&row) {
+                existing.set_row_data(i, row);
+            }
+        } else {
+            existing.push(row);
+        }
+    }
+    for i in (new_len..old_len).rev() {
+        existing.remove(i);
+    }
+    current
 }
 
 /// 下发电源动作：POST /api/system/power。
@@ -915,8 +1020,12 @@ fn short_span(secs: f64) -> String {
 }
 
 fn tick_clock(w: &Weak<App>) {
+    // 翻页动画期间挂起秒 tick（后台更新同样被 UI_GATE 挡住），动画结束统一补拍。
+    if ui_transition_active() {
+        return;
+    }
     let Some(ui) = w.upgrade() else { return };
-    // 熄屏降负载：跳过全部属性更新——没有变化 femtovg 就不会重绘，
+    // 熄屏降负载：跳过全部属性更新——没有变化 Slint 就不会重绘，
     // 秒级 timer 只剩一次空查询，GPU 归零。唤醒由 screen-watch 补 tick。
     if !ui.global::<Ui>().get_screen_on() {
         return;
@@ -929,9 +1038,19 @@ fn tick_now(ui: &App) {
     let clk = ui.global::<Clk>();
     let now = Local::now();
 
-    clk.set_hh(now.format("%H").to_string().into());
-    clk.set_mm(now.format("%M").to_string().into());
-    clk.set_ss(now.format("%S").to_string().into());
+    let hh = now.format("%H").to_string();
+    let mm = now.format("%M").to_string();
+    let ss = now.format("%S").to_string();
+    clk.set_hh(hh.as_str().into());
+    clk.set_mm(mm.as_str().into());
+    clk.set_ss(ss.as_str().into());
+    // 逐位数字：供 FlipClock 只翻动变化的那一位
+    clk.set_hh1(hh.get(0..1).unwrap_or("-").into());
+    clk.set_hh2(hh.get(1..2).unwrap_or("-").into());
+    clk.set_mm1(mm.get(0..1).unwrap_or("-").into());
+    clk.set_mm2(mm.get(1..2).unwrap_or("-").into());
+    clk.set_ss1(ss.get(0..1).unwrap_or("-").into());
+    clk.set_ss2(ss.get(1..2).unwrap_or("-").into());
     let sec = now.second();
     clk.set_sec_pct(sec as f32 / 60.0 * 100.0);
     clk.set_sec_str(format!("第 {sec} 秒 / 60").into());
@@ -1034,7 +1153,7 @@ fn tick_now(ui: &App) {
             left: r.into(),
         })
         .collect();
-    clk.set_prog(model(prog));
+    clk.set_prog(sync_model(clk.get_prog(), prog));
 
     // 世界时钟（30s 缓存子进程）
     {
@@ -1048,7 +1167,7 @@ fn tick_now(ui: &App) {
                 .iter()
                 .map(|(n, m, o, t)| crate::CityRow { name: n.into(), mark: m.into(), offset: o.into(), time: t.into() })
                 .collect();
-            clk.set_world(model(cities));
+            clk.set_world(sync_model(clk.get_world(), cities));
         }
     }
 
@@ -1302,7 +1421,7 @@ fn spawn_weather_feed(w: Weak<App>) {
                         }
                     }
                     let ok2 = ok;
-                    w.upgrade_in_event_loop(move |ui| {
+                    w.ui_in_event_loop(move |ui| {
                         let clk = ui.global::<Clk>();
                         clk.set_w_ok(ok2);
                         clk.set_w_temp(temp_s.into());
@@ -1518,7 +1637,7 @@ fn spawn_system_poller(w: Weak<App>) {
                         tracing_or_log(&format!("overview 拉取失败({fail}): {e}"));
                         if fail >= 3 {
                             let w2 = w.clone();
-                            w2.upgrade_in_event_loop(|ui| {
+                            w2.ui_in_event_loop(|ui| {
                                 ui.global::<Sys>().set_online(false);
                             })
                             .ok();
@@ -1732,7 +1851,7 @@ fn apply_overview(w: &Weak<App>, ov: &Value, ip: &str, rx: f64, tx: f64, cpu_his
 
     let w2 = w.clone();
     let ip = ip.to_string();
-    w2.upgrade_in_event_loop(move |ui| {
+    w2.ui_in_event_loop(move |ui| {
         let sys = ui.global::<Sys>();
         sys.set_online(true);
         sys.set_hostname(hostname().into());
@@ -1742,8 +1861,8 @@ fn apply_overview(w: &Weak<App>, ov: &Value, ip: &str, rx: f64, tx: f64, cpu_his
         sys.set_procs_count(format!("{}", ji(&ov, "process_count")).into());
         sys.set_cpu_usage(cpu_usage as f32);
         sys.set_cpu_str(format!("{cpu_usage:.1}").into());
-        sys.set_cores(model(cores));
-        sys.set_cpu_history(model(cpu_hist_rows));
+        sys.set_cores(sync_model(sys.get_cores(), cores));
+        sys.set_cpu_history(sync_model(sys.get_cpu_history(), cpu_hist_rows));
         sys.set_governor({
             // governor 不在 overview 里，由 hardware 轮询补充；此处保留旧值
             let g = sys.get_governor().to_string();
@@ -1751,7 +1870,7 @@ fn apply_overview(w: &Weak<App>, ov: &Value, ip: &str, rx: f64, tx: f64, cpu_his
         });
 
         let thermal_model = thermal_rows;
-        sys.set_thermal(model(thermal_model));
+        sys.set_thermal(sync_model(sys.get_thermal(), thermal_model));
 
         let mem_pct = jf(&mem, "usage_percent");
         sys.set_mem_pct(mem_pct as f32);
@@ -1760,7 +1879,7 @@ fn apply_overview(w: &Weak<App>, ov: &Value, ip: &str, rx: f64, tx: f64, cpu_his
         sys.set_mem_total(fmt_mb(mem_total).into());
         sys.set_mem_avail(fmt_mb(mem_avail).into());
         sys.set_mem_swap(format!("{swap_u}/{swap_t} MB").into());
-        sys.set_mem_history(model(mem_hist_rows));
+        sys.set_mem_history(sync_model(sys.get_mem_history(), mem_hist_rows));
 
         sys.set_bat_pct(bat_pct as f32);
         sys.set_bat_str(format!("{bat_pct}").into());
@@ -1848,7 +1967,7 @@ fn apply_hardware(w: &Weak<App>, v: &Value) {
         };
     }
 
-    w.upgrade_in_event_loop(move |ui| {
+    w.ui_in_event_loop(move |ui| {
         let sys = ui.global::<Sys>();
         sys.set_gpu_suspended(suspended);
         sys.set_gpu_freq(freq_s.into());
@@ -1884,9 +2003,9 @@ fn apply_process(w: &Weak<App>, v: &Value) {
             mem: fmt_mb(mem).into(),
         })
         .collect();
-    w.upgrade_in_event_loop(move |ui| {
+    w.ui_in_event_loop(move |ui| {
         let sys = ui.global::<Sys>();
-        sys.set_procs(model(procs));
+        sys.set_procs(sync_model(sys.get_procs(), procs));
         sys.set_procs_count(format!("{count}").into());
     })
     .ok();
@@ -1903,7 +2022,7 @@ fn apply_disk(w: &Weak<App>, v: &Value) {
     let total = ji(&root, "total_mb");
     let fs = js(&root, "fstype");
     let inode = jf(&root, "inode_percent");
-    w.upgrade_in_event_loop(move |ui| {
+    w.ui_in_event_loop(move |ui| {
         let sys = ui.global::<Sys>();
         sys.set_disk_pct(pct as f32);
         sys.set_disk_str(format!("{pct:.0}").into());
@@ -1923,7 +2042,7 @@ pub(crate) fn apply_wifi(w: &Weak<App>, v: &Value) {
     let ch = jf(v, "channel") as i64;
     let bitrate = js(v, "bitrate");
     let detail = if connected { format!("{band} · 信道{ch} · {bitrate}") } else { String::new() };
-    w.upgrade_in_event_loop(move |ui| {
+    w.ui_in_event_loop(move |ui| {
         let sys = ui.global::<Sys>();
         sys.set_wifi_ok(connected);
         sys.set_wifi_ssid(if connected { ssid.into() } else { "WiFi 未连接".into() });
@@ -1945,7 +2064,7 @@ fn apply_bluetooth(w: &Weak<App>, v: &Value) {
     } else {
         "蓝牙 关".to_string()
     };
-    w.upgrade_in_event_loop(move |ui| {
+    w.ui_in_event_loop(move |ui| {
         let sys = ui.global::<Sys>();
         sys.set_bt(text.into());
         sys.set_bt_on(powered);
@@ -1958,7 +2077,7 @@ fn apply_sys_info(w: &Weak<App>, v: &Value) {
     let os = js(v, "os_pretty");
     let kernel = js(v, "kernel");
     let model = js(v, "model");
-    w.upgrade_in_event_loop(move |ui| {
+    w.ui_in_event_loop(move |ui| {
         let sys = ui.global::<Sys>();
         if !os.is_empty() {
             sys.set_os_version(os.into());
@@ -1983,7 +2102,7 @@ fn apply_gps(w: &Weak<App>, v: &Value) {
         1 => "搜星中",
         _ => "",
     };
-    w.upgrade_in_event_loop(move |ui| {
+    w.ui_in_event_loop(move |ui| {
         let sys = ui.global::<Sys>();
         sys.set_gps_on(on);
         sys.set_gps_fix(if on { fix } else { "" }.into());
@@ -2008,8 +2127,9 @@ fn apply_services(w: &Weak<App>) {
         };
         rows.push(crate::SvcRow { name: s.into(), state: label.into() });
     }
-    w.upgrade_in_event_loop(move |ui| {
-        ui.global::<Sys>().set_services(model(rows));
+    w.ui_in_event_loop(move |ui| {
+        let sys = ui.global::<Sys>();
+        sys.set_services(sync_model(sys.get_services(), rows));
     })
     .ok();
 }
@@ -2028,7 +2148,7 @@ fn apply_alerts(w: &Weak<App>, v: &Value) {
             .unwrap_or_default();
         (js(&first, "title"), js(&first, "message"), time, js(&first, "level"))
     };
-    w.upgrade_in_event_loop(move |ui| {
+    w.ui_in_event_loop(move |ui| {
         let sys = ui.global::<Sys>();
         sys.set_alert_title(title.into());
         sys.set_alert_msg(msg.into());
@@ -2260,7 +2380,7 @@ fn apply_token(
     let lt_streak_s = format!("{} / {} 天", ji(lt, "current_streak"), ji(lt, "max_streak"));
     let rest_info = format!("{http_ms}ms");
 
-    w.upgrade_in_event_loop(move |ui| {
+    w.ui_in_event_loop(move |ui| {
         let tok = ui.global::<Tok>();
         tok.set_rest_ok(rest_ok);
         tok.set_today_reqs(format!("{total_req}").into());
@@ -2272,9 +2392,9 @@ fn apply_token(
         tok.set_t_hit(t_hit_s.into());
         tok.set_forecast(proj.into());
         tok.set_daily_avg(daily_avg_s.into());
-        tok.set_models(model(models));
-        tok.set_chans(model(chans));
-        tok.set_keys(model(keys));
+        tok.set_models(sync_model(tok.get_models(), models));
+        tok.set_chans(sync_model(tok.get_chans(), chans));
+        tok.set_keys(sync_model(tok.get_keys(), keys));
         tok.set_err_pct(err_pct as f32);
         tok.set_err_str(format!("{err_pct:.1}").into());
         tok.set_avg_lat(avg_lat_s.into());
@@ -2353,7 +2473,7 @@ fn spawn_token_ws(w: Weak<App>) {
 }
 
 fn set_ws_ok(w: &Weak<App>, ok: bool, err: Option<String>) {
-    w.upgrade_in_event_loop(move |ui| {
+    w.ui_in_event_loop(move |ui| {
         let tok = ui.global::<Tok>();
         tok.set_ws_ok(ok);
         if ok {
@@ -2402,7 +2522,7 @@ fn handle_ws_msg(w: &Weak<App>, text: &str) {
                 money,
                 jf(&p, "duration_ms") / 1000.0,
             );
-            w.upgrade_in_event_loop(move |ui| {
+            w.ui_in_event_loop(move |ui| {
                 ui.global::<Tok>().set_last_req(last.into());
             })
             .ok();
@@ -2612,7 +2732,7 @@ fn spawn_demo(w: Weak<App>) {
                 let cur = v;
                 let streams = if burst == 1 { 2 } else { 0 };
                 let last = "glm-4.7-plus · bigmodel 官方 · macbook-claude-code · 1.2万 tokens · ¥2.8140 · 6.4s";
-                w.upgrade_in_event_loop(move |ui| {
+                w.ui_in_event_loop(move |ui| {
                     let tok = ui.global::<Tok>();
                     tok.set_tps(cur);
                     tok.set_tps_str(format!("{cur:.0}").into());
@@ -2636,7 +2756,7 @@ fn spawn_demo(w: Weak<App>) {
         let w = w.clone();
         std::thread::spawn(move || {
             loop {
-                w.upgrade_in_event_loop(|ui| {
+                w.ui_in_event_loop(|ui| {
                     let clk = ui.global::<Clk>();
                     clk.set_w_ok(true);
                     clk.set_w_temp_c(21.9);

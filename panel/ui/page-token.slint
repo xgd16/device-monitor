@@ -2,7 +2,7 @@
 // 面积图路径串由 Rust 按「352x80」（吞吐）/「374x48」（7 天趋势）盒子生成。
 import { Theme } from "theme.slint";
 import { Tok, Ui } from "data.slint";
-import { AreaChart, Mono, SheetHead, Meter, Tag, Well } from "widgets.slint";
+import { AreaChart, FlipText, Mono, SheetHead, Meter, Tag, Well } from "widgets.slint";
 
 // 横屏模型行：392 宽，条 = 费用占比
 component ModelRowL inherits Rectangle {
@@ -206,18 +206,18 @@ export component PageToken inherits Rectangle {
         meta: "近 24 小时";
         meta-w: 80px;
     }
-    req_big := Mono {
+    req_big := FlipText {
         x: 0px;
         y: 22px;
         text: Tok.today-reqs;
         font-size: 64px;
         height: 64px;
-        vertical-alignment: TextVerticalAlignment.center;
         font-weight: 700;
-        color: Theme.emphasis;
+        ink: Theme.emphasis;
+        animate-enabled: Ui.page == root.idx;
     }
     Text {
-        x: req_big.x + req_big.preferred-width + 6px;
+        x: req_big.x + req_big.width + 6px;
         y: 58px;
         text: "次请求";
         font-size: 9px;
@@ -235,16 +235,16 @@ export component PageToken inherits Rectangle {
         font-family: Theme.font-body;
         vertical-alignment: TextVerticalAlignment.center;
     }
-    Mono {
+    FlipText {
         x: 200px;
         y: 28px;
         width: 152px;
         height: 16px;
         text: Tok.success-str + "%";
         font-size: 10.5px;
-        color: Theme.emphasis;
-        horizontal-alignment: TextHorizontalAlignment.right;
-        vertical-alignment: TextVerticalAlignment.center;
+        ink: Theme.emphasis;
+        h-align: TextHorizontalAlignment.right;
+        animate-enabled: Ui.page == root.idx;
     }
     Text {
         x: 200px;
@@ -257,16 +257,16 @@ export component PageToken inherits Rectangle {
         font-family: Theme.font-body;
         vertical-alignment: TextVerticalAlignment.center;
     }
-    Mono {
+    FlipText {
         x: 200px;
         y: 50px;
         width: 152px;
         height: 16px;
         text: Tok.t-cost;
         font-size: 10.5px;
-        color: Theme.emphasis;
-        horizontal-alignment: TextHorizontalAlignment.right;
-        vertical-alignment: TextVerticalAlignment.center;
+        ink: Theme.emphasis;
+        h-align: TextHorizontalAlignment.right;
+        animate-enabled: Ui.page == root.idx;
     }
     Text {
         x: 200px;
@@ -279,16 +279,16 @@ export component PageToken inherits Rectangle {
         font-family: Theme.font-body;
         vertical-alignment: TextVerticalAlignment.center;
     }
-    Mono {
+    FlipText {
         x: 200px;
         y: 72px;
         width: 152px;
         height: 16px;
         text: Tok.t-hit;
         font-size: 10.5px;
-        color: Theme.fg;
-        horizontal-alignment: TextHorizontalAlignment.right;
-        vertical-alignment: TextVerticalAlignment.center;
+        ink: Theme.fg;
+        h-align: TextHorizontalAlignment.right;
+        animate-enabled: Ui.page == root.idx;
     }
     Text {
         x: 0px;
@@ -359,18 +359,18 @@ export component PageToken inherits Rectangle {
         meta-w: 76px;
         meta-tint: Tok.ws-ok ? Theme.success : Theme.warning;
     }
-    tps_big := Mono {
+    tps_big := FlipText {
         x: 0px;
         y: 200px;
         text: Tok.tps-str;
         font-size: 24px;
         height: 24px;
-        vertical-alignment: TextVerticalAlignment.center;
         font-weight: 700;
-        color: Theme.emphasis;
+        ink: Theme.emphasis;
+        animate-enabled: Ui.page == root.idx;
     }
     Text {
-        x: tps_big.x + tps_big.preferred-width + 6px;
+        x: tps_big.x + tps_big.width + 6px;
         y: 208px;
         text: "tokens/s";
         font-size: 8.5px;
@@ -913,18 +913,18 @@ export component PageTokenP inherits Rectangle {
         title: "今日用量";
         meta: "近 24 小时";
     }
-    req_big := Mono {
+    req_big := FlipText {
         x: 0px;
         y: 26px;
         text: Tok.today-reqs;
         font-size: 72px;
         height: 72px;
-        vertical-alignment: TextVerticalAlignment.center;
         font-weight: 700;
-        color: Theme.emphasis;
+        ink: Theme.emphasis;
+        animate-enabled: Ui.page == root.idx;
     }
     Text {
-        x: req_big.x + req_big.preferred-width + 8px;
+        x: req_big.x + req_big.width + 8px;
         y: 72px;
         text: "次请求";
         font-size: 11px;
@@ -942,16 +942,16 @@ export component PageTokenP inherits Rectangle {
         font-family: Theme.font-body;
         vertical-alignment: TextVerticalAlignment.center;
     }
-    Mono {
+    FlipText {
         x: 330px;
         y: 36px;
         width: 178px;
         height: 16px;
         text: Tok.success-str + "%";
         font-size: 10.5px;
-        color: Theme.emphasis;
-        horizontal-alignment: TextHorizontalAlignment.right;
-        vertical-alignment: TextVerticalAlignment.center;
+        ink: Theme.emphasis;
+        h-align: TextHorizontalAlignment.right;
+        animate-enabled: Ui.page == root.idx;
     }
     Text {
         x: 330px;
@@ -964,16 +964,16 @@ export component PageTokenP inherits Rectangle {
         font-family: Theme.font-body;
         vertical-alignment: TextVerticalAlignment.center;
     }
-    Mono {
+    FlipText {
         x: 330px;
         y: 58px;
         width: 178px;
         height: 16px;
         text: Tok.t-cost;
         font-size: 10.5px;
-        color: Theme.emphasis;
-        horizontal-alignment: TextHorizontalAlignment.right;
-        vertical-alignment: TextVerticalAlignment.center;
+        ink: Theme.emphasis;
+        h-align: TextHorizontalAlignment.right;
+        animate-enabled: Ui.page == root.idx;
     }
     Text {
         x: 330px;
@@ -986,16 +986,16 @@ export component PageTokenP inherits Rectangle {
         font-family: Theme.font-body;
         vertical-alignment: TextVerticalAlignment.center;
     }
-    Mono {
+    FlipText {
         x: 330px;
         y: 80px;
         width: 178px;
         height: 16px;
         text: Tok.t-hit;
         font-size: 10.5px;
-        color: Theme.fg;
-        horizontal-alignment: TextHorizontalAlignment.right;
-        vertical-alignment: TextVerticalAlignment.center;
+        ink: Theme.fg;
+        h-align: TextHorizontalAlignment.right;
+        animate-enabled: Ui.page == root.idx;
     }
     // 次级读数：两列
     Text {
@@ -1069,18 +1069,18 @@ export component PageTokenP inherits Rectangle {
         meta: Tok.ws-ok ? "WS 在线" : "WS 断开";
         meta-tint: Tok.ws-ok ? Theme.success : Theme.warning;
     }
-    tps_big := Mono {
+    tps_big := FlipText {
         x: 0px;
         y: 206px;
         text: Tok.tps-str;
         font-size: 26px;
         height: 26px;
-        vertical-alignment: TextVerticalAlignment.center;
         font-weight: 700;
-        color: Theme.emphasis;
+        ink: Theme.emphasis;
+        animate-enabled: Ui.page == root.idx;
     }
     Text {
-        x: tps_big.x + tps_big.preferred-width + 6px;
+        x: tps_big.x + tps_big.width + 6px;
         y: 216px;
         text: "tokens/s";
         font-size: 9px;

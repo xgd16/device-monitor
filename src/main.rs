@@ -122,6 +122,7 @@ async fn main() {
             std::time::Instant::now().checked_sub(persist_interval).unwrap_or_else(std::time::Instant::now);
         let mut last_collect: Option<std::time::Instant> = None;
         let mut prev_screen_on = true;
+        let mut perf_mode_applied = false;
         loop {
             tokio::select! {
                 // 分片唤醒：检查屏幕状态，到点才采集
@@ -130,6 +131,11 @@ async fn main() {
                         .map(|s| s.trim() != "4")
                         .unwrap_or(true);
                     collector::power_key::update_screen_state(screen_on);
+                    // 启动首拍也同步一次调频策略（外部 unblank / 重启后 governor 可能还是 schedutil）
+                    if !perf_mode_applied || screen_on != prev_screen_on {
+                        perf_mode_applied = true;
+                        collector::hardware::apply_perf_mode(screen_on);
+                    }
                     if screen_on != prev_screen_on {
                         prev_screen_on = screen_on;
                         // 外部写 bl_power（面板 DPMS / 手写 sysfs）也兜住：熄屏停触摸

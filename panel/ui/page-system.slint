@@ -3,7 +3,7 @@
 // 所有数值文本一律用 Rust 侧格式化好的字符串（Slint 浮点插值不控精度）。
 import { Theme } from "theme.slint";
 import { Sys, Ui, Vpn } from "data.slint";
-import { BarChart, Mono, SheetHead, Meter, CoreCell, Tag } from "widgets.slint";
+import { BarChart, FlipText, Mono, SheetHead, Meter, CoreCell, Tag, SwipeTouchArea } from "widgets.slint";
 
 export component PageSystem inherits Rectangle {
     in property <int> idx: 0;
@@ -47,18 +47,18 @@ export component PageSystem inherits Rectangle {
         meta: Sys.governor;
         meta-w: 76px;
     }
-    cpu_big := Mono {
+    cpu_big := FlipText {
         x: 0px;
         y: 22px;
         text: Sys.cpu-str;
         font-size: 64px;
         height: 64px;
-        vertical-alignment: TextVerticalAlignment.center;
         font-weight: 700;
-        color: Theme.lvl-ink(Sys.cpu-usage);
+        ink: Theme.lvl-ink(Sys.cpu-usage);
+        animate-enabled: Ui.page == root.idx;
     }
     Text {
-        x: cpu_big.x + cpu_big.preferred-width + 5px;
+        x: cpu_big.x + cpu_big.width + 5px;
         y: 56px;
         text: "%";
         font-size: 14px;
@@ -76,16 +76,16 @@ export component PageSystem inherits Rectangle {
         font-family: Theme.font-body;
         vertical-alignment: TextVerticalAlignment.center;
     }
-    Mono {
+    FlipText {
         x: 190px;
         y: 30px;
         width: 162px;
         height: 16px;
         text: Sys.load;
         font-size: 9px;
-        color: Theme.fg;
-        horizontal-alignment: TextHorizontalAlignment.right;
-        vertical-alignment: TextVerticalAlignment.center;
+        ink: Theme.fg;
+        h-align: TextHorizontalAlignment.right;
+        animate-enabled: Ui.page == root.idx;
     }
     Text {
         x: 190px;
@@ -246,16 +246,16 @@ export component PageSystem inherits Rectangle {
             overflow: elide;
             vertical-alignment: TextVerticalAlignment.center;
         }
-        Mono {
+        FlipText {
             x: 96px;
             y: 0px;
             width: 60px;
             height: 100%;
             text: t.temp-str;
             font-size: 10px;
-            color: Theme.tlvl-ink(t.temp);
-            horizontal-alignment: TextHorizontalAlignment.right;
-            vertical-alignment: TextVerticalAlignment.center;
+            ink: Theme.tlvl-ink(t.temp);
+            h-align: TextHorizontalAlignment.right;
+            animate-enabled: Ui.page == root.idx;
         }
     }
     Rectangle {
@@ -314,18 +314,18 @@ export component PageSystem inherits Rectangle {
         color: Theme.muted;
         font-family: Theme.font-body;
     }
-    mem_big := Mono {
+    mem_big := FlipText {
         x: 364px;
         y: 44px;
         text: Sys.mem-str;
         font-size: 30px;
         height: 30px;
-        vertical-alignment: TextVerticalAlignment.center;
         font-weight: 700;
-        color: Theme.lvl-ink(Sys.mem-pct);
+        ink: Theme.lvl-ink(Sys.mem-pct);
+        animate-enabled: Ui.page == root.idx;
     }
     Text {
-        x: mem_big.x + mem_big.preferred-width + 3px;
+        x: mem_big.x + mem_big.width + 3px;
         y: 60px;
         text: "%";
         font-size: 10px;
@@ -373,18 +373,18 @@ export component PageSystem inherits Rectangle {
         color: Theme.muted;
         font-family: Theme.font-body;
     }
-    disk_big := Mono {
+    disk_big := FlipText {
         x: 568px;
         y: 44px;
         text: Sys.disk-str;
         font-size: 30px;
         height: 30px;
-        vertical-alignment: TextVerticalAlignment.center;
         font-weight: 700;
-        color: Theme.lvl-ink(Sys.disk-pct);
+        ink: Theme.lvl-ink(Sys.disk-pct);
+        animate-enabled: Ui.page == root.idx;
     }
     Text {
-        x: disk_big.x + disk_big.preferred-width + 3px;
+        x: disk_big.x + disk_big.width + 3px;
         y: 60px;
         text: "%";
         font-size: 10px;
@@ -551,18 +551,18 @@ export component PageSystem inherits Rectangle {
         meta: Sys.bat-pill;
         meta-w: 76px;
     }
-    bat_big := Mono {
+    bat_big := FlipText {
         x: 768px;
         y: 20px;
         text: Sys.bat-str;
         font-size: 64px;
         height: 64px;
-        vertical-alignment: TextVerticalAlignment.center;
         font-weight: 700;
-        color: Theme.bat-ink(Sys.bat-pct);
+        ink: Theme.bat-ink(Sys.bat-pct);
+        animate-enabled: Ui.page == root.idx;
     }
     Text {
-        x: bat_big.x + bat_big.preferred-width + 6px;
+        x: bat_big.x + bat_big.width + 6px;
         y: 54px;
         text: "%";
         font-size: 14px;
@@ -830,13 +830,13 @@ export component PageSystem inherits Rectangle {
         vertical-alignment: TextVerticalAlignment.center;
     }
     // 整行（TUN 标签 + 节点名 + 模式/连接）都可点，打开代理控制弹窗
-    TouchArea {
+    SwipeTouchArea {
         x: 768px;
         y: 314px;
         width: 374px;
         height: 30px;
         enabled: Sys.vpn-ok;
-        clicked => {
+        activated => {
             Vpn.open-vpn();
         }
     }
@@ -917,18 +917,18 @@ export component PageSystemP inherits Rectangle {
         title: "处理器";
         meta: Sys.governor;
     }
-    cpu_big := Mono {
+    cpu_big := FlipText {
         x: 0px;
         y: 24px;
         text: Sys.cpu-str;
         font-size: 72px;
         height: 72px;
-        vertical-alignment: TextVerticalAlignment.center;
         font-weight: 700;
-        color: Theme.lvl-ink(Sys.cpu-usage);
+        ink: Theme.lvl-ink(Sys.cpu-usage);
+        animate-enabled: Ui.page == root.idx;
     }
     Text {
-        x: cpu_big.x + cpu_big.preferred-width + 6px;
+        x: cpu_big.x + cpu_big.width + 6px;
         y: 62px;
         text: "%";
         font-size: 16px;
@@ -947,16 +947,16 @@ export component PageSystemP inherits Rectangle {
         font-family: Theme.font-body;
         vertical-alignment: TextVerticalAlignment.center;
     }
-    Mono {
+    FlipText {
         x: 320px;
         y: 36px;
         width: 188px;
         height: 16px;
         text: Sys.load;
         font-size: 10.5px;
-        color: Theme.fg;
-        horizontal-alignment: TextHorizontalAlignment.right;
-        vertical-alignment: TextVerticalAlignment.center;
+        ink: Theme.fg;
+        h-align: TextHorizontalAlignment.right;
+        animate-enabled: Ui.page == root.idx;
     }
     Text {
         x: 320px;
@@ -1072,15 +1072,15 @@ export component PageSystemP inherits Rectangle {
         color: Theme.muted;
         horizontal-alignment: TextHorizontalAlignment.right;
     }
-    mem_big := Mono {
+    mem_big := FlipText {
         x: 0px;
         y: 274px;
         text: Sys.mem-str + "%";
         font-size: 26px;
         height: 26px;
-        vertical-alignment: TextVerticalAlignment.center;
         font-weight: 700;
-        color: Theme.lvl-ink(Sys.mem-pct);
+        ink: Theme.lvl-ink(Sys.mem-pct);
+        animate-enabled: Ui.page == root.idx;
     }
     Meter {
         x: 0px;
@@ -1117,15 +1117,15 @@ export component PageSystemP inherits Rectangle {
         color: Theme.muted;
         horizontal-alignment: TextHorizontalAlignment.right;
     }
-    disk_big := Mono {
+    disk_big := FlipText {
         x: 262px;
         y: 274px;
         text: Sys.disk-str + "%";
         font-size: 26px;
         height: 26px;
-        vertical-alignment: TextVerticalAlignment.center;
         font-weight: 700;
-        color: Theme.lvl-ink(Sys.disk-pct);
+        ink: Theme.lvl-ink(Sys.disk-pct);
+        animate-enabled: Ui.page == root.idx;
     }
     Meter {
         x: 262px;
@@ -1224,16 +1224,17 @@ export component PageSystemP inherits Rectangle {
             overflow: elide;
             vertical-alignment: TextVerticalAlignment.center;
         }
-        Mono {
+        FlipText {
             x: 160px;
             y: 0px;
             width: 86px;
+            height: 18px;
             text: t.temp-str;
             font-size: 11px;
             font-weight: 700;
-            color: Theme.tlvl-ink(t.temp);
-            horizontal-alignment: TextHorizontalAlignment.right;
-            vertical-alignment: TextVerticalAlignment.center;
+            ink: Theme.tlvl-ink(t.temp);
+            h-align: TextHorizontalAlignment.right;
+            animate-enabled: Ui.page == root.idx;
         }
     }
 
@@ -1343,18 +1344,18 @@ export component PageSystemP inherits Rectangle {
         meta: Sys.bat-pill;
         meta-tint: Sys.bat-charging ? Theme.success : Theme.muted;
     }
-    bat_big := Mono {
+    bat_big := FlipText {
         x: 0px;
         y: 658px;
         text: Sys.bat-str;
         font-size: 34px;
         height: 34px;
-        vertical-alignment: TextVerticalAlignment.center;
         font-weight: 700;
-        color: Theme.bat-ink(Sys.bat-pct);
+        ink: Theme.bat-ink(Sys.bat-pct);
+        animate-enabled: Ui.page == root.idx;
     }
     Text {
-        x: bat_big.x + bat_big.preferred-width + 4px;
+        x: bat_big.x + bat_big.width + 4px;
         y: 674px;
         text: "%";
         font-size: 13px;
@@ -1532,13 +1533,13 @@ export component PageSystemP inherits Rectangle {
         horizontal-alignment: TextHorizontalAlignment.right;
     }
     // 整行（TUN 标签 + 节点名 + 模式/连接）都可点，打开代理控制弹窗
-    TouchArea {
+    SwipeTouchArea {
         x: 0px;
         y: 882px;
         width: 508px;
         height: 32px;
         enabled: Sys.vpn-ok;
-        clicked => {
+        activated => {
             Vpn.open-vpn();
         }
     }

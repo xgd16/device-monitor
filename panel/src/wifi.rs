@@ -16,7 +16,7 @@ use std::time::Duration;
 use serde_json::Value;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel, Weak};
 
-use crate::{App, BASE, Wifi, WifiRow, apply_wifi, fetch_json_timeout, tracing_or_log};
+use crate::{App, BASE, UiInEventLoop, Wifi, WifiRow, apply_wifi, fetch_json_timeout, sync_model, tracing_or_log};
 
 /// 在途扫描代次：关页/重扫时自增，旧线程的结果直接丢弃。
 static SCAN_GEN: AtomicU64 = AtomicU64::new(0);
@@ -205,9 +205,9 @@ fn start_scan(w: &Weak<App>) {
                 Ok(v) => {
                     let rows = parse_rows(&v);
                     let n = rows.len();
-                    w.upgrade_in_event_loop(move |ui| {
+                    w.ui_in_event_loop(move |ui| {
                         let g = ui.global::<Wifi>();
-                        g.set_aps(ModelRc::new(VecModel::from(rows)));
+                        g.set_aps(sync_model(g.get_aps(), rows));
                         g.set_scanning(false);
                         g.set_status(format!("找到 {n} 个网络").into());
                         g.set_error("".into());
@@ -216,7 +216,7 @@ fn start_scan(w: &Weak<App>) {
                 }
                 Err(e) => {
                     tracing_or_log(&format!("WiFi 扫描失败：{e}"));
-                    w.upgrade_in_event_loop(move |ui| {
+                    w.ui_in_event_loop(move |ui| {
                         let g = ui.global::<Wifi>();
                         g.set_scanning(false);
                         g.set_error(e.into());
@@ -267,7 +267,7 @@ fn refresh_current(w: &Weak<App>) {
     let bitrate = str_of(&v, "bitrate");
     let detail = if connected { format!("{band} · 信道{channel} · {bitrate}") } else { String::new() };
     apply_wifi(w, &v);
-    w.upgrade_in_event_loop(move |ui| {
+    w.ui_in_event_loop(move |ui| {
         let g = ui.global::<Wifi>();
         g.set_current_connected(connected);
         g.set_current_ssid(ssid.into());
@@ -334,12 +334,12 @@ fn start_connect(w: &Weak<App>, ssid: String, password: String, demo: bool) {
         let w = w.clone();
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_secs(1));
-            w.upgrade_in_event_loop(move |ui| {
+            w.ui_in_event_loop(move |ui| {
                 let g = ui.global::<Wifi>();
                 g.set_connecting(false);
                 g.set_pass_view(false);
                 g.set_status(format!("已连接 {ssid}（演示）").into());
-                apply_password(&ui, "");
+                apply_password(ui, "");
             })
             .ok();
         });
@@ -357,12 +357,12 @@ fn start_connect(w: &Weak<App>, ssid: String, password: String, demo: bool) {
                     let msg = if msg.is_empty() { format!("已连接到 {ssid}") } else { msg };
                     tracing_or_log(&format!("WiFi 连接成功：{msg}"));
                     let done = msg.clone();
-                    w.upgrade_in_event_loop(move |ui| {
+                    w.ui_in_event_loop(move |ui| {
                         let g = ui.global::<Wifi>();
                         g.set_connecting(false);
                         g.set_pass_view(false);
                         g.set_status(done.into());
-                        apply_password(&ui, "");
+                        apply_password(ui, "");
                     })
                     .ok();
                     // 同步底栏状态 + 列表里的「已连接」标记（不再触发一次射频扫描）
@@ -371,7 +371,7 @@ fn start_connect(w: &Weak<App>, ssid: String, password: String, demo: bool) {
                 }
                 Err(e) => {
                     tracing_or_log(&format!("WiFi 连接失败：{e}"));
-                    w.upgrade_in_event_loop(move |ui| {
+                    w.ui_in_event_loop(move |ui| {
                         let g = ui.global::<Wifi>();
                         g.set_connecting(false);
                         g.set_error(e.into());
@@ -386,17 +386,17 @@ fn start_connect(w: &Weak<App>, ssid: String, password: String, demo: bool) {
 /// 连接成功后只改模型里的 in-use 标记，避免为了刷新状态再扫一次。
 fn mark_connected(w: &Weak<App>, ssid: &str) {
     let ssid = ssid.to_string();
-    w.upgrade_in_event_loop(move |ui| {
+    w.ui_in_event_loop(move |ui| {
         let g = ui.global::<Wifi>();
-        let rows: Vec<WifiRow> = g
-            .get_aps()
+        let current = g.get_aps();
+        let rows: Vec<WifiRow> = current
             .iter()
             .map(|mut row| {
                 row.in_use = row.ssid.as_str() == ssid.as_str();
                 row
             })
             .collect();
-        g.set_aps(ModelRc::new(VecModel::from(rows)));
+        g.set_aps(sync_model(current, rows));
     })
     .ok();
 }

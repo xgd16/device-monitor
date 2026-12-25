@@ -150,7 +150,7 @@ ACTION=="add|change", KERNEL=="event*", ATTRS{name}=="stmfts", ENV{LIBINPUT_CALI
   return 0
 }
 
-# ── Slint GPU 面板（唯一显示）：femtovg 直驱 GLES，数据走本机 API ──
+# ── Slint GPU 面板（唯一显示）：Skia Vulkan 直驱 DRM，数据走本机 API ──
 try_panel() {
   [ -x "$PANEL_BIN" ] || { log "panel binary not found: $PANEL_BIN"; return 1; }
 

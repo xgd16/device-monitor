@@ -13,9 +13,9 @@
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel, Weak};
+use slint::{ComponentHandle, Model, SharedString, Weak};
 
-use crate::{App, BASE, Sys, Vpn, VpnNode, clean_proxy, fetch_json_timeout, tracing_or_log};
+use crate::{App, BASE, Sys, UiInEventLoop, Vpn, VpnNode, clean_proxy, fetch_json_timeout, sync_model, tracing_or_log};
 
 const OPTIONS_TIMEOUT: Duration = Duration::from_secs(6);
 const ACTION_TIMEOUT: Duration = Duration::from_secs(10);
@@ -87,11 +87,11 @@ fn load(w: &Weak<App>, demo: bool) {
         } else {
             fetch_json_timeout(&format!("{BASE}/mihomo/options"), OPTIONS_TIMEOUT)
         };
-        let _ = w2.upgrade_in_event_loop(move |ui| {
+        let _ = w2.ui_in_event_loop(move |ui| {
             let g = ui.global::<Vpn>();
             g.set_loading(false);
             match result {
-                Ok(v) => apply_options(&ui, &v),
+                Ok(v) => apply_options(ui, &v),
                 Err(e) => {
                     tracing_or_log(&format!("[vpn] 读取节点失败: {e}"));
                     g.set_error(format!("读取节点失败：{e}").into());
@@ -159,7 +159,7 @@ fn apply_options(ui: &App, v: &Value) {
     g.set_group(group.into());
     g.set_selection(selection_text.clone().into());
     g.set_status(status.into());
-    g.set_nodes(ModelRc::new(VecModel::from(rows)));
+    g.set_nodes(sync_model(g.get_nodes(), rows));
     g.set_loading(false);
     g.set_busy(false);
     g.set_error("".into());
@@ -202,12 +202,12 @@ fn test_delay(w: &Weak<App>, demo: bool) {
         } else {
             post_json_value(&format!("{BASE}/mihomo/delay"), "{}", DELAY_TIMEOUT)
         };
-        let _ = w2.upgrade_in_event_loop(move |ui| {
+        let _ = w2.ui_in_event_loop(move |ui| {
             let g = ui.global::<Vpn>();
             g.set_testing(false);
             match result {
                 Ok(data) => {
-                    apply_options(&ui, &data);
+                    apply_options(ui, &data);
                     let g = ui.global::<Vpn>();
                     let count = g.get_nodes().row_count();
                     g.set_status(format!("{count} 个可选 · 已按延迟排序").into());
@@ -242,7 +242,7 @@ fn set_mode(w: &Weak<App>, mode: String, demo: bool) {
             )
         };
         let w_ui = w2.clone();
-        let _ = w2.upgrade_in_event_loop(move |ui| {
+        let _ = w2.ui_in_event_loop(move |ui| {
             if let Err(e) = result {
                 tracing_or_log(&format!("[vpn] 切换模式失败: {e}"));
                 let g = ui.global::<Vpn>();
@@ -251,7 +251,7 @@ fn set_mode(w: &Weak<App>, mode: String, demo: bool) {
                 return;
             }
             if demo {
-                apply_options(&ui, &demo_payload(&mode));
+                apply_options(ui, &demo_payload(&mode));
             } else {
                 // 模式变了，顶层组和列表都可能变（rule→Proxy，global→GLOBAL），重新拉
                 load(&w_ui, false);
@@ -284,7 +284,7 @@ fn pick(w: &Weak<App>, name: String, kind: String, leaf: String, demo: bool) {
                 ACTION_TIMEOUT,
             )
         };
-        let _ = w2.upgrade_in_event_loop(move |ui| {
+        let _ = w2.ui_in_event_loop(move |ui| {
             let g = ui.global::<Vpn>();
             g.set_busy(false);
             match result {

@@ -3,7 +3,7 @@
 // 竖屏模式是进程常量（Ui.portrait，由 Rust 侧启动时决定），切换 = 面板重启换向。
 import { Theme } from "theme.slint";
 import { Sys, Clk, Ui, Vpn, Wifi } from "data.slint";
-import { LiveDot, Mono, Tick, WifiSignal } from "widgets.slint";
+import { FlipClock, LiveDot, Mono, Tick, WifiSignal } from "widgets.slint";
 import { PageSystem } from "page-system.slint";
 import { PageToken } from "page-token.slint";
 import { PageClock } from "page-clock.slint";
@@ -45,6 +45,10 @@ component DialogBtn inherits Rectangle {
         }
     }
     opacity: ta.pressed ? 0.80 : 1.0;
+    animate opacity {
+        duration: 140ms;
+        easing: ease-out;
+    }
 }
 
 // 电源确认卡片：横竖屏共用，尺寸随 Ui.portrait 切换。
@@ -57,6 +61,10 @@ component PowerDialog inherits Rectangle {
     property <color> tint: Ui.power-pending == "reboot" ? Theme.emphasis : Theme.error;
     width: Ui.portrait ? 468px : 520px;
     height: Ui.power-busy ? 190px : (Ui.portrait ? 300px : 250px);
+    animate height {
+        duration: 160ms;
+        easing: ease-out;
+    }
     border-radius: 6px;
     background: Theme.card;
     border-width: 1px;
@@ -174,6 +182,23 @@ export component App inherits Window {
     height: Ui.portrait ? 1170px : 540px;
     background: Theme.bg;
     default-font-family: Theme.font-body;
+    // WiFi / 代理弹窗淡入淡出（常驻挂载，关闭时等 presence 归零再隐藏外层 Clip）
+    property <float> wifi-presence: Wifi.visible ? 1.0 : 0.0;
+    animate wifi-presence {
+        duration: 200ms;
+        easing: ease-out;
+    }
+    property <float> vpn-presence: Vpn.visible ? 1.0 : 0.0;
+    animate vpn-presence {
+        duration: 200ms;
+        easing: ease-out;
+    }
+    // 电源确认层淡入淡出（关闭时等 presence 归零再隐藏；Confirm 按钮触发 busy 后卡片高度收敛）
+    property <float> power-presence: Ui.power-pending != "" ? 1.0 : 0.0;
+    animate power-presence {
+        duration: 180ms;
+        easing: ease-out;
+    }
 
     FocusScope {
         width: 100%;
@@ -299,17 +324,22 @@ export component App inherits Window {
                 dbm: Sys.wifi-signal;
                 on: Sys.wifi-ok;
             }
-            Mono {
+            FlipClock {
                 x: 960px;
                 y: 4px;
                 width: 196px;
                 height: 34px;
-                text: Clk.hh + ":" + Clk.mm + ":" + Clk.ss;
+                h1: Clk.hh1;
+                h2: Clk.hh2;
+                m1: Clk.mm1;
+                m2: Clk.mm2;
+                s1: Clk.ss1;
+                s2: Clk.ss2;
                 font-size: 26px;
                 font-weight: 700;
-                color: Theme.emphasis;
-                horizontal-alignment: TextHorizontalAlignment.right;
-                vertical-alignment: TextVerticalAlignment.center;
+                ink: Theme.emphasis;
+                align-right: true;
+                animate-enabled: Ui.screen-on;
             }
             Text {
                 x: 960px;
@@ -330,22 +360,23 @@ export component App inherits Window {
                 width: 1142px;
                 height: 404px;
                 clip: true;
-                // 滑动层声明在页面之前（z 序在下层）：按控件 = 控件处理，按空白 = 切页。
+                // 空白区域由这层 TouchArea 处理翻页；页内交互控件通过 SwipeTouchArea
+                // 同样转发横向滑动，只有亮度滑块保留自身的横向拖动语义。
                 TouchArea {
                     property <length> press-x: 0px;
+                    property <length> press-y: 0px;
                     pointer-event(e) => {
-                        Ui.touch-probe = true;
-                        Ui.probe-x = self.mouse-x + 14px;
-                        Ui.probe-y = self.mouse-y + 64px;
-                        Ui.probe(self.mouse-x / 1px, self.mouse-y / 1px, (e.kind == PointerEventKind.down ? "swipe-down" : (e.kind == PointerEventKind.up ? "swipe-up" : "swipe-move")));
                         if (e.kind == PointerEventKind.down) {
                             press-x = self.mouse-x;
+                            press-y = self.mouse-y;
                         }
                         if (e.kind == PointerEventKind.up) {
-                            if (self.mouse-x - press-x > 90px) {
+                            let dx = self.mouse-x - press-x;
+                            let dy = self.mouse-y - press-y;
+                            if (dx > 90px && dx > abs(dy)) {
                                 Ui.prev();
                             }
-                            if (self.mouse-x - press-x < -90px) {
+                            if (dx < -90px && -dx > abs(dy)) {
                                 Ui.next();
                             }
                         }
@@ -602,17 +633,22 @@ export component App inherits Window {
                 dbm: Sys.wifi-signal;
                 on: Sys.wifi-ok;
             }
-            Mono {
+            FlipClock {
                 x: 358px;
                 y: 8px;
                 width: 164px;
                 height: 40px;
-                text: Clk.hh + ":" + Clk.mm + ":" + Clk.ss;
+                h1: Clk.hh1;
+                h2: Clk.hh2;
+                m1: Clk.mm1;
+                m2: Clk.mm2;
+                s1: Clk.ss1;
+                s2: Clk.ss2;
                 font-size: 30px;
                 font-weight: 700;
-                color: Theme.emphasis;
-                horizontal-alignment: TextHorizontalAlignment.right;
-                vertical-alignment: TextVerticalAlignment.center;
+                ink: Theme.emphasis;
+                align-right: true;
+                animate-enabled: Ui.screen-on;
             }
             Text {
                 x: 358px;
@@ -662,7 +698,9 @@ export component App inherits Window {
                 }
             }
 
-            // ── 页面容器（横向滑动切换；滑动层必须在页面之前）──
+            // ── 页面容器（横向滑动切换）──
+            // 空白区域由底层 TouchArea 处理；交互控件用 SwipeTouchArea 转发横滑，
+            // 亮度滑块保留横向拖动。
             Rectangle {
                 x: 16px;
                 y: 104px;
@@ -671,19 +709,19 @@ export component App inherits Window {
                 clip: true;
                 TouchArea {
                     property <length> press-x: 0px;
+                    property <length> press-y: 0px;
                     pointer-event(e) => {
-                        Ui.touch-probe = true;
-                        Ui.probe-x = self.mouse-x + 16px;
-                        Ui.probe-y = self.mouse-y + 104px;
-                        Ui.probe(self.mouse-x / 1px, self.mouse-y / 1px, (e.kind == PointerEventKind.down ? "p-swipe-down" : (e.kind == PointerEventKind.up ? "p-swipe-up" : "p-swipe-move")));
                         if (e.kind == PointerEventKind.down) {
                             press-x = self.mouse-x;
+                            press-y = self.mouse-y;
                         }
                         if (e.kind == PointerEventKind.up) {
-                            if (self.mouse-x - press-x > 90px) {
+                            let dx = self.mouse-x - press-x;
+                            let dy = self.mouse-y - press-y;
+                            if (dx > 90px && dx > abs(dy)) {
                                 Ui.prev();
                             }
-                            if (self.mouse-x - press-x < -90px) {
+                            if (dx < -90px && -dx > abs(dy)) {
                                 Ui.next();
                             }
                         }
@@ -827,11 +865,13 @@ export component App inherits Window {
         }
 
         // ── 电源确认层：横竖屏共用，盖住页面/底栏/滑动切页 ──
-        if Ui.power-pending != "" : Rectangle {
+        Rectangle {
             x: 0px;
             y: 0px;
             width: 100%;
             height: 100%;
+            visible: root.power-presence > 0.001 || Ui.power-pending != "";
+            opacity: root.power-presence;
 
             Rectangle {
                 width: 100%;
@@ -845,27 +885,42 @@ export component App inherits Window {
                 width: 100%;
                 height: 100%;
                 clicked => {
-                    if (!Ui.power-busy) {
+                    if (Ui.power-pending != "" && !Ui.power-busy) {
                         Ui.power-pending = "";
                     }
                 }
             }
             PowerDialog {
                 x: (parent.width - self.width) / 2;
-                y: (parent.height - self.height) / 2;
+                y: (parent.height - self.height) / 2 + (1.0 - root.power-presence) * 18px;
             }
         }
 
-        // ── WiFi 操作页：设置页「WiFi」按钮打开；盖住页面/底栏/电源层 ──
-        if Wifi.visible : WifiOverlay {
+        // ── WiFi 操作页 / 代理节点弹窗：常驻挂载，淡入淡出 + 面板上滑 ──
+        // visible 只能挂在非根元素上（Slint 会把根元素的 visible 丢弃），这里用外层 Clip 承载。
+        Rectangle {
             x: 0px;
             y: 0px;
+            width: 100%;
+            height: 100%;
+            visible: root.wifi-presence > 0.001 || Wifi.visible;
+            WifiOverlay {
+                x: 0px;
+                y: 0px;
+                presence: root.wifi-presence;
+            }
         }
-
-        // ── 代理节点弹窗：点 VPN 行打开；盖住页面/底栏/电源层/WiFi 页 ──
-        if Vpn.visible : VpnOverlay {
+        Rectangle {
             x: 0px;
             y: 0px;
+            width: 100%;
+            height: 100%;
+            visible: root.vpn-presence > 0.001 || Vpn.visible;
+            VpnOverlay {
+                x: 0px;
+                y: 0px;
+                presence: root.vpn-presence;
+            }
         }
     }
 }

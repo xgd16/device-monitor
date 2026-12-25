@@ -4,7 +4,7 @@
 // 避免 4s 轮询的旧值把旋钮拽回去。
 import { Theme } from "theme.slint";
 import { Sys, Ui, Wifi } from "data.slint";
-import { Mono, SheetHead, SegItem, ActionBtn, KeyRow } from "widgets.slint";
+import { FlipText, Mono, SheetHead, SegItem, ActionBtn, KeyRow } from "widgets.slint";
 
 // 亮度滑块：视觉高度 = 轨道 8 + 旋钮 22，命中区由调用方给（44 / 56）。
 // value 由调用方单向绑定（Ui.brightness）——拖动只回调 changed，由页面写回全局，
@@ -250,7 +250,7 @@ export component PageSettings inherits Rectangle {
         font-family: Theme.font-body;
         vertical-alignment: TextVerticalAlignment.center;
     }
-    Mono {
+    FlipText {
         x: 0px;
         y: 272px;
         width: 560px;
@@ -258,9 +258,10 @@ export component PageSettings inherits Rectangle {
         text: Ui.brightness-text;
         font-size: 34px;
         font-weight: 700;
-        color: Theme.emphasis;
-        horizontal-alignment: TextHorizontalAlignment.right;
-        vertical-alignment: TextVerticalAlignment.center;
+        ink: Theme.emphasis;
+        h-align: TextHorizontalAlignment.right;
+        animate-enabled: Ui.page == root.idx && !Ui.bright-drag;
+        duration: 220ms;
     }
     BrightSlider {
         x: 0px;
@@ -619,7 +620,7 @@ export component PageSettingsP inherits Rectangle {
         font-family: Theme.font-body;
         vertical-alignment: TextVerticalAlignment.center;
     }
-    Mono {
+    FlipText {
         x: 0px;
         y: 328px;
         width: 508px;
@@ -627,9 +628,10 @@ export component PageSettingsP inherits Rectangle {
         text: Ui.brightness-text;
         font-size: 34px;
         font-weight: 700;
-        color: Theme.emphasis;
-        horizontal-alignment: TextHorizontalAlignment.right;
-        vertical-alignment: TextVerticalAlignment.center;
+        ink: Theme.emphasis;
+        h-align: TextHorizontalAlignment.right;
+        animate-enabled: Ui.page == root.idx && !Ui.bright-drag;
+        duration: 220ms;
     }
     BrightSlider {
         x: 0px;

@@ -11,7 +11,238 @@ export component Mono inherits Text {
     font-family: Theme.font-mono;
 }
 
-// 带外圈呼吸光晕的实时指示灯；熄屏时停止发光省电。
+// ── 翻页数字：文字变化时上下翻动（老式翻页钟/里程表）──
+// 每字符一个竖向裁切槽：旧值上移淡出、新值从下方滑入，只用于等宽字体的
+// ASCII 数字串（数字/符号）；逐槽裁切依赖等宽字距。
+export component FlipText inherits Rectangle {
+    in property <string> text: "";
+    in property <length> font-size: 16px;
+    in property <int> font-weight: 400;
+    in property <color> ink: Theme.emphasis;
+    in property <string> font-family: Theme.font-mono;
+    in property <TextHorizontalAlignment> h-align: TextHorizontalAlignment.left;
+    // 仅当前页/前台可见时播放；离屏页面直接更新，避免隐藏页动画白烧帧
+    in property <bool> animate-enabled: true;
+    in property <duration> duration: 300ms;
+
+    property <string> prev;
+    property <string> cur;
+    property <int> rev: 0;
+    // ph 在 0/1 间交替并被 animate 插值；q 始终是本轮 0→1（rev 奇偶抵消方向）
+    property <float> ph: Math.mod(rev, 2) * 1.0;
+    animate ph {
+        duration: root.duration;
+        easing: ease-out;
+    }
+    property <float> q: (Math.mod(rev, 2) == 0) ? (1.0 - ph) : ph;
+    property <int> n-cur: cur.character-count;
+    property <int> n-prev: prev.character-count;
+    property <int> n-max: Math.max(n-cur, n-prev);
+    property <length> cell: measure.preferred-width / 10.0;
+    property <length> base-x: root.h-align == TextHorizontalAlignment.right
+        ? root.width - root.n-max * root.cell
+        : (root.h-align == TextHorizontalAlignment.center
+            ? (root.width - root.n-max * root.cell) / 2.0
+            : 0px);
+
+    init => {
+        cur = text;
+        prev = text;
+    }
+    changed text => {
+        if (text != cur) {
+            if (root.animate-enabled) {
+                prev = cur;
+                cur = text;
+                rev += 1;
+            } else {
+                prev = text;
+                cur = text;
+            }
+        }
+    }
+
+    width: root.n-cur * root.cell;
+    height: measure.preferred-height;
+    clip: true;
+
+    measure := Text {
+        text: "0000000000";
+        font-size: root.font-size;
+        font-weight: root.font-weight;
+        font-family: root.font-family;
+        color: root.ink;
+        opacity: 0;
+    }
+
+    for i in root.n-max: Rectangle {
+        x: root.base-x + i * root.cell;
+        y: 0px;
+        width: root.cell;
+        height: root.height;
+        clip: true;
+        Text {
+            x: -(i * root.cell);
+            y: -(root.q * root.height);
+            width: root.n-max * root.cell;
+            height: root.height;
+            text: root.prev;
+            font-size: root.font-size;
+            font-weight: root.font-weight;
+            font-family: root.font-family;
+            color: root.ink;
+            horizontal-alignment: TextHorizontalAlignment.left;
+            vertical-alignment: TextVerticalAlignment.center;
+            opacity: 1.0 - root.q * 0.55;
+        }
+        Text {
+            x: -(i * root.cell);
+            y: (1.0 - root.q) * root.height;
+            width: root.n-max * root.cell;
+            height: root.height;
+            text: root.cur;
+            font-size: root.font-size;
+            font-weight: root.font-weight;
+            font-family: root.font-family;
+            color: root.ink;
+            horizontal-alignment: TextHorizontalAlignment.left;
+            vertical-alignment: TextVerticalAlignment.center;
+            opacity: 0.45 + root.q * 0.55;
+        }
+    }
+}
+
+// ── 翻页时钟：HH:MM[:SS] 逐位翻动（顶栏 / 需要秒级的页面复用）──
+export component FlipClock inherits Rectangle {
+    in property <string> h1: "-";
+    in property <string> h2: "-";
+    in property <string> m1: "-";
+    in property <string> m2: "-";
+    in property <string> s1: "-";
+    in property <string> s2: "-";
+    in property <bool> show-seconds: true;
+    in property <length> font-size: 26px;
+    in property <int> font-weight: 700;
+    in property <color> ink: Theme.emphasis;
+    in property <bool> align-right: true;
+    in property <bool> animate-enabled: true;
+    in property <duration> duration: 300ms;
+
+    property <int> chars: root.show-seconds ? 8 : 5;
+    property <length> cell: measure.preferred-width / 10.0;
+    property <length> base-x: root.align-right ? root.width - root.chars * root.cell : 0px;
+    width: root.chars * root.cell;
+    height: measure.preferred-height;
+
+    measure := Text {
+        text: "0000000000";
+        font-size: root.font-size;
+        font-weight: root.font-weight;
+        color: root.ink;
+        opacity: 0;
+    }
+    FlipText {
+        x: root.base-x;
+        y: 0px;
+        width: root.cell;
+        height: root.height;
+        text: root.h1;
+        font-size: root.font-size;
+        font-weight: root.font-weight;
+        ink: root.ink;
+        animate-enabled: root.animate-enabled;
+        duration: root.duration;
+    }
+    FlipText {
+        x: root.base-x + root.cell;
+        y: 0px;
+        width: root.cell;
+        height: root.height;
+        text: root.h2;
+        font-size: root.font-size;
+        font-weight: root.font-weight;
+        ink: root.ink;
+        animate-enabled: root.animate-enabled;
+        duration: root.duration;
+    }
+    Text {
+        x: root.base-x + 2 * root.cell;
+        y: 0px;
+        width: root.cell;
+        height: root.height;
+        text: ":";
+        font-size: root.font-size;
+        font-weight: root.font-weight;
+        font-family: Theme.font-mono;
+        color: root.ink;
+        horizontal-alignment: TextHorizontalAlignment.center;
+        vertical-alignment: TextVerticalAlignment.center;
+    }
+    FlipText {
+        x: root.base-x + 3 * root.cell;
+        y: 0px;
+        width: root.cell;
+        height: root.height;
+        text: root.m1;
+        font-size: root.font-size;
+        font-weight: root.font-weight;
+        ink: root.ink;
+        animate-enabled: root.animate-enabled;
+        duration: root.duration;
+    }
+    FlipText {
+        x: root.base-x + 4 * root.cell;
+        y: 0px;
+        width: root.cell;
+        height: root.height;
+        text: root.m2;
+        font-size: root.font-size;
+        font-weight: root.font-weight;
+        ink: root.ink;
+        animate-enabled: root.animate-enabled;
+        duration: root.duration;
+    }
+    if root.show-seconds: Text {
+        x: root.base-x + 5 * root.cell;
+        y: 0px;
+        width: root.cell;
+        height: root.height;
+        text: ":";
+        font-size: root.font-size;
+        font-weight: root.font-weight;
+        font-family: Theme.font-mono;
+        color: root.ink;
+        horizontal-alignment: TextHorizontalAlignment.center;
+        vertical-alignment: TextVerticalAlignment.center;
+    }
+    if root.show-seconds: FlipText {
+        x: root.base-x + 6 * root.cell;
+        y: 0px;
+        width: root.cell;
+        height: root.height;
+        text: root.s1;
+        font-size: root.font-size;
+        font-weight: root.font-weight;
+        ink: root.ink;
+        animate-enabled: root.animate-enabled;
+        duration: root.duration;
+    }
+    if root.show-seconds: FlipText {
+        x: root.base-x + 7 * root.cell;
+        y: 0px;
+        width: root.cell;
+        height: root.height;
+        text: root.s2;
+        font-size: root.font-size;
+        font-weight: root.font-weight;
+        ink: root.ink;
+        animate-enabled: root.animate-enabled;
+        duration: root.duration;
+    }
+}
+
+// 带外圈呼吸光晕的实时指示灯；光晕透明度/大小随 1Hz 相位平滑过渡。
+// 熄屏时停止发光省电。
 export component LiveDot inherits Rectangle {
     in property <color> tint;
     in property <bool> on: true;
@@ -19,25 +250,33 @@ export component LiveDot inherits Rectangle {
     height: 9px;
     border-radius: self.width / 2;
     property <bool> pulse: false;
+    property <float> glow: (root.pulse && Ui.screen-on) ? Ui.live-pulse : 0.0;
+    animate glow {
+        duration: 850ms;
+        easing: ease-in-out;
+    }
     init => {
         pulse = true;
     }
     Rectangle {
-        x: -4.5px;
-        y: -4.5px;
-        width: parent.width + 9px;
-        height: parent.height + 9px;
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        width: 14px + 10px * root.glow;
+        height: self.width;
         border-radius: self.width / 2;
-        background: root.tint.with-alpha(0.32);
-        // 呼吸相位由 Rust tick 每秒推进（替代 iteration-count:-1 无限动画——
-        // 那个写法会让渲染循环永不空闲，常驻烧一个 CPU 核）
-        opacity: (root.pulse && Ui.screen-on) ? Ui.live-pulse : 0.12;
+        background: root.tint.with-alpha(0.24);
+        // 1Hz 相位插值成平滑呼吸（旧实现每秒硬跳一次）
+        opacity: 0.18 + 0.56 * root.glow;
     }
     Rectangle {
         width: 100%;
         height: 100%;
         border-radius: self.width / 2;
         background: root.on ? root.tint : Theme.muted;
+        animate background {
+            duration: 240ms;
+            easing: ease-out;
+        }
     }
 }
 
@@ -123,7 +362,11 @@ export component BarChart inherits Rectangle {
         border-radius: root.flat ? 1px : self.width / 2;
         background: root.flat ? root.tint : @linear-gradient(180deg, root.tint 0%, root.tint.with-alpha(0.28) 100%);
         opacity: root.flat ? 0.28 + 0.72 * t : 0.45 + 0.55 * t;
-        // 同上：height 过渡动画会让高频数据刷新持续喂渲染循环，去掉
+        // 2s 采样一次，柱高 240ms 缓出，等化器平滑升降（不是整列突跳）
+        animate height {
+            duration: 240ms;
+            easing: ease-out;
+        }
     }
 }
 
@@ -158,6 +401,7 @@ export component RingGauge inherits Rectangle {
     in property <color> tint;
     in property <string> label;
     in property <string> sub;
+    in property <bool> animate-enabled: true;
     Path {
         width: 100%;
         height: 100%;
@@ -183,12 +427,17 @@ export component RingGauge inherits Rectangle {
         alignment: LayoutAlignment.center;
         padding-left: 12px;
         padding-right: 12px;
-        Mono {
-            text: root.label;
-            font-size: 22px;
-            font-weight: 700;
-            color: Theme.emphasis;
-            horizontal-alignment: TextHorizontalAlignment.center;
+        // 翻页数字自带内容宽度，放进 HorizontalLayout 才会按整枚仪表宽度居中
+        HorizontalLayout {
+            alignment: LayoutAlignment.center;
+            FlipText {
+                text: root.label;
+                font-size: 22px;
+                font-weight: 700;
+                ink: Theme.emphasis;
+                h-align: TextHorizontalAlignment.center;
+                animate-enabled: root.animate-enabled;
+            }
         }
         Text {
             text: root.sub;
@@ -263,6 +512,11 @@ export component Meter inherits Rectangle {
         width: parent.width * Math.max(0.0, Math.min(root.pct, 100.0)) / 100.0;
         border-radius: 1px;
         background: root.tint;
+        // 数值 2s 刷新一次；宽度缓出滑动，避免刻度条瞬间跳变
+        animate width {
+            duration: 260ms;
+            easing: ease-out;
+        }
     }
 }
 
@@ -283,6 +537,10 @@ export component CoreCell inherits Rectangle {
         width: root.bar-w;
         height: Math.max(2px, root.track-h * Math.max(0.0, Math.min(root.pct, 100.0)) / 100.0);
         background: root.tint;
+        animate height {
+            duration: 280ms;
+            easing: ease-out;
+        }
     }
     Mono {
         x: 0px;
@@ -326,6 +584,58 @@ export component Tag inherits Rectangle {
     }
 }
 
+// 页内交互控件的 TouchArea：点击语义不变，同时把横向拖动交给面板翻页。
+// 页面的空白区域由 app.slint 的底层 TouchArea 处理；按钮、分段项等控件若仍是
+// 普通 TouchArea，会独占按下序列，导致从控件上起手的滑动没有任何效果。
+// 位移超过 lock-distance 且以横向为主时抑制点击，松手时超过 swipe-threshold 即翻页。
+export component SwipeTouchArea inherits TouchArea {
+    in property <bool> swipe-enabled: true;
+    in property <length> swipe-threshold: 90px;
+    in property <length> lock-distance: 24px;
+
+    callback activated();
+
+    property <length> swipe-start-x: 0px;
+    property <length> swipe-start-y: 0px;
+    property <bool> horizontal-swipe: false;
+
+    pointer-event(e) => {
+        if (e.kind == PointerEventKind.down) {
+            swipe-start-x = self.mouse-x;
+            swipe-start-y = self.mouse-y;
+            horizontal-swipe = false;
+        } else if (e.kind == PointerEventKind.move && self.pressed && root.swipe-enabled) {
+            let dx = self.mouse-x - swipe-start-x;
+            let dy = self.mouse-y - swipe-start-y;
+            if (abs(dx) >= root.lock-distance && abs(dx) > abs(dy)) {
+                horizontal-swipe = true;
+            }
+        } else if (e.kind == PointerEventKind.up) {
+            let dx = self.mouse-x - swipe-start-x;
+            let dy = self.mouse-y - swipe-start-y;
+            if (root.swipe-enabled
+                    && (horizontal-swipe
+                        || (abs(dx) >= root.swipe-threshold && abs(dx) > abs(dy)))) {
+                if (dx > 0px) {
+                    Ui.prev();
+                } else if (dx < 0px) {
+                    Ui.next();
+                }
+            }
+            horizontal-swipe = false;
+        } else if (e.kind == PointerEventKind.cancel) {
+            horizontal-swipe = false;
+        }
+    }
+
+    clicked => {
+        // clicked 在 pointer-event(up) 之前触发；滑动中已锁定的横向拖动不再执行控件点击。
+        if (!horizontal-swipe) {
+            root.activated();
+        }
+    }
+}
+
 // 分段控件的一格：选中 = 底部 3px 主墨线 + 主墨文字（与顶栏页签同一套「选中」语汇）。
 // 不用实底：实底黑块会让「浅色」这种选项自相矛盾。
 export component SegItem inherits Rectangle {
@@ -337,13 +647,18 @@ export component SegItem inherits Rectangle {
     accessible-label: root.label + " " + root.sub;
     border-radius: 3px;
     background: transparent;
-    if root.sel: Rectangle {
+    Rectangle {
         x: 12px;
         y: parent.height - 3px;
         width: parent.width - 24px;
         height: 3px;
         border-radius: 1.5px;
         background: Theme.emphasis;
+        opacity: root.sel ? 1.0 : 0.0;
+        animate opacity {
+            duration: 160ms;
+            easing: ease-out;
+        }
     }
     VerticalLayout {
         alignment: center;
@@ -366,12 +681,16 @@ export component SegItem inherits Rectangle {
             overflow: elide;
         }
     }
-    ta := TouchArea {
-        clicked => {
+    ta := SwipeTouchArea {
+        activated => {
             root.pick();
         }
     }
     opacity: ta.pressed ? 0.75 : 1.0;
+    animate opacity {
+        duration: 140ms;
+        easing: ease-out;
+    }
 }
 
 // 操作按钮（WiFi / 蓝牙 / 重启 / 关机）：细描边 + 两行字，按下填色
@@ -408,13 +727,17 @@ export component ActionBtn inherits Rectangle {
             overflow: elide;
         }
     }
-    ta := TouchArea {
+    ta := SwipeTouchArea {
         enabled: root.enabled;
-        clicked => {
+        activated => {
             root.pick();
         }
     }
     opacity: root.enabled ? (ta.pressed ? 0.80 : 1.0) : 0.40;
+    animate opacity {
+        duration: 140ms;
+        easing: ease-out;
+    }
 }
 
 // 键值行（设置页系统信息）：键左弱、值右墨
