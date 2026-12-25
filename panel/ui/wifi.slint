@@ -5,7 +5,7 @@
 //     关闭立即失效在途结果；页面内只有「重新扫描」会再次触发。
 //   · 密码输入用自绘键盘：Slint/linuxkms 没有系统输入法，WiFi 密码只需要
 //     ASCII 可见字符（字母/数字/常见符号），两套键盘（字母 / 符号）足够。
-//   · 横屏 1142x512、竖屏 512x1142：所有几何都按 Ui.portrait 切换，与设置页一致。
+//   · 固定竖屏布局（覆盖层 512x1142），几何与设置页一致。
 import { Theme } from "theme.slint";
 import { Ui, Wifi } from "data.slint";
 import { ListView } from "std-widgets.slint";
@@ -85,7 +85,7 @@ component ApRow inherits Rectangle {
     in property <bool> saved;
     callback pick();
 
-    height: Ui.portrait ? 64px : 52px;
+    height: 64px;
     border-radius: 0px;
     background: root.in-use ? Theme.card-alt : transparent;
 
@@ -114,10 +114,10 @@ component ApRow inherits Rectangle {
 
     Text {
         x: 16px;
-        y: Ui.portrait ? 10px : 6px;
-        width: root.width - (Ui.portrait ? 180px : 330px);
+        y: 10px;
+        width: root.width - (180px);
         text: root.ssid;
-        font-size: Ui.portrait ? 14px : 13.5px;
+        font-size: 14px;
         font-weight: 700;
         color: Theme.emphasis;
         font-family: Theme.font-body;
@@ -125,8 +125,8 @@ component ApRow inherits Rectangle {
     }
     Text {
         x: 16px;
-        y: Ui.portrait ? 34px : 28px;
-        width: root.width - (Ui.portrait ? 180px : 330px);
+        y: 34px;
+        width: root.width - (180px);
         text: (root.secure ? root.security : "开放网络") + (root.band == "" ? "" : " · " + root.band + (root.channel > 0 ? " Ch" + root.channel : ""));
         font-size: 8.5px;
         color: root.secure ? Theme.muted : Theme.warning;
@@ -140,9 +140,9 @@ component ApRow inherits Rectangle {
     // 会贴顶——之前胶囊/信号柱因此比百分比文本高一截。这里把整块压成 20px 并
     // 用 y 垂直居中，子项高度统一为 20 填满交叉轴，三者基线才对齐。
     HorizontalLayout {
-        x: root.width - (Ui.portrait ? 172px : 318px);
+        x: root.width - (172px);
         y: (root.height - 20px) / 2;
-        width: Ui.portrait ? 156px : 302px;
+        width: 156px;
         height: 20px;
         spacing: 8px;
         alignment: end;
@@ -186,7 +186,7 @@ component Key inherits Rectangle {
     in property <bool> usable: true;
     callback press();
 
-    height: Ui.portrait ? 52px : 46px;
+    height: 52px;
     border-radius: 4px;
     background: root.strong ? root.tint.with-alpha(0.16) : Theme.card-alt;
     border-width: 1px;
@@ -198,7 +198,7 @@ component Key inherits Rectangle {
         y: Theme.text-nudge;
         height: 100%;
         text: root.label;
-        font-size: Ui.portrait ? 15px : 16px;
+        font-size: 15px;
         font-weight: root.strong ? 700 : 500;
         color: root.strong ? root.tint : Theme.fg;
         font-family: Theme.font-body;
@@ -244,11 +244,11 @@ export component WifiOverlay inherits Rectangle {
     in property <float> presence: 1.0;
     opacity: root.presence;
 
-    property <length> cw: Ui.portrait ? 512px : 1142px;
-    property <length> ch: Ui.portrait ? 1142px : 512px;
+    property <length> cw: 512px;
+    property <length> ch: 1142px;
     property <length> pad: 26px;
-    property <length> field-y: Ui.portrait ? 146px : 144px;
-    property <length> kb-y: Ui.portrait ? 226px : 208px;
+    property <length> field-y: 146px;
+    property <length> kb-y: 226px;
 
     // 键盘字符表
     property <[string]> row-letters-0: ["q", "w", "e", "r", "t", "y", "u", "i", "o", "p"];
@@ -479,7 +479,7 @@ export component WifiOverlay inherits Rectangle {
 
             if Wifi.aps.length == 0 : Text {
                 x: root.pad;
-                y: Ui.portrait ? 420px : 250px;
+                y: 420px;
                 width: root.cw - root.pad * 2;
                 text: Wifi.scanning ? "正在扫描周边 WiFi…" : "没有可用网络，点「重新扫描」再试一次";
                 font-size: 11px;
@@ -501,7 +501,7 @@ export component WifiOverlay inherits Rectangle {
                 y: 90px;
                 width: root.cw - root.pad * 2;
                 text: "连接 " + Wifi.sel-ssid;
-                font-size: Ui.portrait ? 20px : 18px;
+                font-size: 20px;
                 font-weight: 700;
                 color: Theme.emphasis;
                 font-family: Theme.font-body;
@@ -524,7 +524,7 @@ export component WifiOverlay inherits Rectangle {
                 x: root.pad;
                 y: root.field-y;
                 width: root.cw - root.pad * 2;
-                height: Ui.portrait ? 62px : 52px;
+                height: 62px;
                 border-radius: 4px;
                 background: Theme.card-alt;
                 border-width: 1px;
@@ -535,7 +535,7 @@ export component WifiOverlay inherits Rectangle {
                     width: parent.width - 120px;
                     height: 100%;
                     text: Wifi.pass-display == "" ? "输入 WiFi 密码" : Wifi.pass-display;
-                    font-size: Ui.portrait ? 15px : 16px;
+                    font-size: 15px;
                     color: Wifi.pass-display == "" ? Theme.muted : Theme.emphasis;
                     font-family: Theme.font-mono;
                     vertical-alignment: TextVerticalAlignment.center;
@@ -730,10 +730,10 @@ export component WifiOverlay inherits Rectangle {
                 }
             }
 
-            // 错误提示（键盘下方，横屏紧贴按钮行上方）
+            // 错误提示（键盘下方）
             if Wifi.error != "" : Text {
                 x: root.pad;
-                y: Ui.portrait ? 532px : 470px;
+                y: 532px;
                 width: root.cw - root.pad * 2;
                 text: Wifi.error;
                 font-size: 9.5px;
@@ -742,12 +742,12 @@ export component WifiOverlay inherits Rectangle {
                 overflow: elide;
             }
 
-            // 取消 / 连接（横屏贴在卡片底部；竖屏键盘下方）
+            // 取消 / 连接（键盘下方）
             HorizontalLayout {
                 x: root.pad;
-                y: Ui.portrait ? 470px : 420px;
+                y: 470px;
                 width: root.cw - root.pad * 2;
-                height: Ui.portrait ? 56px : 44px;
+                height: 56px;
                 spacing: 12px;
                 Key {
                     horizontal-stretch: 1;

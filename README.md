@@ -62,8 +62,8 @@ Web 端提供 **NFC** 页（顶栏导航），调用设备上的 NFC 控制器�
 
 ### 物理屏与按键
 
-- **GPU 物理屏仪表**（唯一显示）：`panel/` crate（Slint 1.18 + femtovg，直驱 KMS/GLES），四页卡片布局（系统监控 / Token 用量 / 时钟 / 设置；设置页含显示方向 / 屏幕反转 / 外观主题 / 屏幕亮度滑块 / WiFi 管理 / 蓝牙开关 / GPS 开关 / 系统信息 / 重启关机），触摸操作（切页 / 滑动 / 底栏主题）。设置页的 **重启 / 关机** 按钮均会先弹二次确认层，确认后经 `POST /api/system/power` 交给 systemd。由 `device-monitor-launcher.sh` 拉起，与 API 服务组合为 `device-monitor.service`；面板异常退出自动重拉。
-- **按键**：电源键单击 = 屏幕熄灭/点亮（熄屏时面板暂停渲染、触摸屏经 `EVIOCGRAB` 独占停用，采集与 WS 继续）；双击 = 切换白光/黄光手电筒；音量上双击 = 翻转屏幕横向朝向（写入 SQLite settings 表，面板重启后生效）。熄屏后自动 suspend 默认关闭，`power.suspend_on_screen_off` 写 `1` 才启用（见「物理屏仪表（GPU 面板）」）
+- **GPU 物理屏仪表**（唯一显示）：`panel/` crate（Slint 1.18 + Skia Vulkan，直驱 KMS，固定竖屏），四页布局（系统监控 / Token 用量 / 时钟 / 设置；设置页含屏幕反转 / 外观主题 / 屏幕亮度滑块 / WiFi 管理 / 蓝牙开关 / GPS 开关 / 系统信息 / 重启关机），触摸操作（切页 / 滑动 / 底栏主题）。设置页的 **重启 / 关机** 按钮均会先弹二次确认层，确认后经 `POST /api/system/power` 交给 systemd。由 `device-monitor-launcher.sh` 拉起，与 API 服务组合为 `device-monitor.service`；面板异常退出自动重拉。
+- **按键**：电源键单击 = 屏幕熄灭/点亮（熄屏时面板暂停渲染、触摸屏经 `EVIOCGRAB` 独占停用，采集与 WS 继续）；双击 = 切换白光/黄光手电筒。熄屏后自动 suspend 默认关闭，`power.suspend_on_screen_off` 写 `1` 才启用（见「物理屏仪表（GPU 面板）」）
 
 ### 其他
 
@@ -89,7 +89,7 @@ flowchart TB
         Alert[alert 告警引擎]
         Store[(SQLite)]
         Static[static/ 前端静态文件]
-        Input[power_key / hotkeys]
+        Input[power_key]
     end
 
     subgraph linux [Linux 内核接口]
@@ -127,7 +127,7 @@ flowchart TB
 | 层级 | 技术 |
 |------|------|
 | 后端 | Rust 2024、Axum 0.8、Tokio、Rusqlite（bundled）、Tracing |
-| 物理屏面板 | Slint 1.18 + femtovg（GLES 渲染，linuxkms 直驱 DRM，libinput 触摸） |
+| 物理屏面板 | Slint 1.18 + Skia Vulkan（wgpu，linuxkms 直驱 DRM，libinput 触摸；固定竖屏） |
 | 前端 | React 19、TypeScript、Vite、HeroUI v3、Zustand、ECharts、xterm.js；包管理器 **pnpm** |
 | 部署 | systemd 服务单元（`device-monitor.service`）、`build.sh` |
 
@@ -145,7 +145,7 @@ device-monitor/
 │   │   ├── battery.rs / charge.rs  # 电池健康度、充电上限、USB/无线/未充电三态
 │   │   ├── hardware.rs             # 手电筒/背光/LED/充电/GPU/扬声器
 │   │   ├── mihomo.rs / xtokenhub.rs
-│   │   ├── hotkeys.rs / power_key.rs   # 音量键（朝向翻转）、电源键行为
+│   │   ├── power_key.rs            # 电源键行为
 │   │   └── disk.rs / memory.rs / network.rs / process.rs / thermal.rs
 │   ├── store/                  # SQLite 持久化
 │   ├── alert/                  # 告警引擎
@@ -161,7 +161,7 @@ device-monitor/
 ├── scripts/                    # mihomo 订阅脚本、systemd drop-in、CDSP 关闭脚本
 ├── patches/                    # 内核侧补丁（stmfts 触摸驱动）
 ├── .opencode/rules/            # 编码规范（Rust / React / 项目指南）
-├── panel/                      # 物理屏 GPU 面板（Slint + femtovg，独立 crate）
+├── panel/                      # 物理屏 GPU 面板（Slint + Skia Vulkan，固定竖屏，独立 crate）
 ├── Cargo.toml
 ├── build.sh                    # 构建前端+后端并重启服务
 ├── device-monitor-launcher.sh  # 启动器：API 常驻 + GPU 面板自动重拉（systemd 调用）
@@ -169,7 +169,7 @@ device-monitor/
 └── test_vibrate.rs             # 振动马达 ioctl 测试工具（rustc 直接编译）
 ```
 
-运行时生成、不纳入版本管理的文件（见 `.gitignore`）：`device_monitor.db*`（指标 / 告警 / settings 设置表）、`static/`、`target/`、`node_modules/`、`panel.log`、`api.log`。旧版的 `refresh_secs.txt`、`rotation.txt`、`panel-*.txt`、`battery_*.txt` 会在首次启动时自动导入 settings 表并删除。
+运行时生成、不纳入版本管理的文件（见 `.gitignore`）：`device_monitor.db*`（指标 / 告警 / settings 设置表）、`static/`、`target/`、`node_modules/`、`panel.log`、`api.log`。旧版的 `refresh_secs.txt`、`panel-*.txt`、`battery_*.txt` 会在首次启动时自动导入 settings 表并删除；`rotation.txt` / `panel-orientation.txt` 随横屏模式移除直接清理。
 
 ---
 
@@ -263,13 +263,13 @@ pnpm dev
 
 ## 物理屏仪表（GPU 面板）
 
-物理屏显示由独立进程 `panel/` 承担（Slint + femtovg，直驱 KMS），经本机 REST 轮询服务端数据，触摸交互（切页 / 滑动 / 底栏主题）：
+物理屏显示由独立进程 `panel/` 承担（Slint + Skia Vulkan，直驱 KMS，固定竖屏 540×1170），经本机 REST 轮询服务端数据，触摸交互（切页 / 滑动 / 底栏主题）：
 
 设置页（第 4 页）提供的控制：
 
 | 控件 | 行为 |
 |------|------|
-| 显示方向（横屏 / 竖屏 / 反转） | 写入 settings 表 `display.orientation` / `display.flip`，面板退出由启动器按新朝向重拉（约 5 秒黑屏过渡） |
+| 屏幕反转 | 写入 settings 表 `display.flip`（竖屏 0° / 180°），面板退出由启动器按反转状态重拉（约 5 秒黑屏过渡） |
 | 外观主题（深色 / 浅色） | 立即生效，写入 settings 表 `display.theme`（与底栏主题开关同源） |
 | 屏幕亮度滑块 | 下限 2%（防止拖到全黑后触摸找不回），经 `POST /api/hardware/brightness` 写背光节点；滑块拖动期间的密集回调由面板侧工作线程按 50ms 归并后下发，成功后写入 settings 表 `display.brightness`，下次启动补下发 |
 | 系统信息 | 「系统」卡展示系统版本（`/etc/os-release` 的 `PRETTY_NAME`）、内核版本（`/proc/sys/kernel/osrelease`）、设备型号（DT `model`）、面板版本、IPv4、运行时长与采集间隔。静态信息来自 `GET /api/system/info`，面板启动后拉取一次 |
@@ -293,7 +293,7 @@ GPS / 蓝牙开关记忆：每次切换成功写入 settings 表 `network.gps_en
 cargo build --release
 
 # 设备上运行（由 device-monitor-launcher.sh 自动拉起，一般不需要手工执行）
-SLINT_SCALE_FACTOR=2 SLINT_KMS_ROTATION=90 ./target/release/device-monitor-panel
+SLINT_SCALE_FACTOR=2 SLINT_KMS_ROTATION=0 ./target/release/device-monitor-panel
 
 # macOS 预览（winit 窗口）
 cargo run -p device-monitor-panel -- --demo
@@ -303,8 +303,7 @@ cargo run -p device-monitor-panel -- --demo
 
 | 变量 | 说明 | 默认 |
 |------|------|------|
-| `SCREEN_ROTATE` | 强制旋转方向 `0` / `90` / `180` / `270`（未设置时按 settings 表 `display.*` 计算） | 自动 |
-| `SLINT_SCALE_FACTOR` | 面板缩放（2 → 逻辑 1170x540） | `2` |
+| `SLINT_SCALE_FACTOR` | 面板缩放（2 → 逻辑 540x1170） | `2` |
 
 服务进程本身不接受命令行参数。
 
@@ -383,8 +382,6 @@ journalctl -u device-monitor -f      # 面板日志见 panel.log，服务日志�
 | GET | `/api/system/info` | 静态系统信息：`os_pretty` / `os_name` / `os_version` / `kernel` / `arch` / `model` / `hostname`（面板「设置 → 系统」展示） |
 | GET | `/api/system/refresh` | 当前界面刷新间隔与可选项（秒） |
 | POST | `/api/system/refresh` | 设置刷新间隔，`body: { "secs": 1\|3\|5\|10 }`；立即改变采集心跳（WS 推送、DRM 屏跟随），持久化到 settings 表 `ui.refresh_secs` |
-| GET | `/api/system/rotation` | 物理屏朝向（`rot90` / `rot270`）与可选项 |
-| POST | `/api/system/rotation` | 设置朝向，`body: { "rotation": "rot90" \| "rot270" }`；写入 settings 表 `display.rotation`，面板重启后生效 |
 | POST | `/api/system/power` | 重启 / 关机，`body: { "action": "reboot" \| "poweroff" }`；1.5 秒后执行 `systemctl --no-block`，同一时间只接受一个电源操作 |
 | GET | `/api/cpu` | CPU 使用率与频率（返回采集快照，避免插入采样污染差分） |
 | GET | `/api/cpu/governor` | 当前 governor 与可用策略 |
@@ -589,13 +586,13 @@ journalctl -u device-monitor -f      # 面板日志见 panel.log，服务日志�
 - **落库间隔**默认 **30 秒**（`METRICS_PERSIST_SECS` 可调）：约 2 900 行/天，7 天约 60 MB。改回 5 秒即 1.7 万行/天、7 天约 370 MB —— 库体积由「行大小 × 落库频率」决定，与保留天数无关
 - **alerts 表**：告警记录（level、title、message）
 - 自动清理：后台任务每小时删除超过保留期（`RETENTION_DAYS`，默认 **7 天**）的 metrics 和 alerts，随后 `VACUUM` 并 `PRAGMA wal_checkpoint(TRUNCATE)` 回收库与 WAL
-- **settings 表**：`key` / `value` / `updated_at` 三列，统一存运行时设置与少量持久状态（界面刷新间隔、朝向/竖屏/反转、主题、亮度、熄屏 suspend、GPS/蓝牙开关记忆、电池容量学习状态）
+- **settings 表**：`key` / `value` / `updated_at` 三列，统一存运行时设置与少量持久状态（界面刷新间隔、屏幕反转、主题、亮度、熄屏 suspend、GPS/蓝牙开关记忆、电池容量学习状态）
 - 电池状态与容量学习在 settings 表的 `battery.*` 键下；界面刷新间隔在 `ui.refresh_secs`，由 `POST /api/system/refresh` 写入
 - 旧版的 `refresh_secs.txt`、`rotation.txt`、`panel-*.txt`、`battery_*.txt` 会在服务或面板首次启动时自动导入并删除；可用 `device-monitor-config` 查看/修改：
 
 ```bash
 target/release/device-monitor-config list
-target/release/device-monitor-config get display.rotation
+target/release/device-monitor-config get display.flip
 target/release/device-monitor-config set power.suspend_on_screen_off 1
 ```
 
@@ -620,7 +617,7 @@ target/release/device-monitor-config set power.suspend_on_screen_off 1
 | `SHELL` | Web 终端默认 shell | `/bin/sh` |
 | `LANG` / `LC_ALL` | 服务/面板字符集；启动器固定为 `zh_CN.UTF-8` | 系统默认（手工启动） |
 
-启动器另有 `SCREEN_ROTATE`、`SLINT_SCALE_FACTOR`，见「物理屏仪表（GPU 面板）」。
+启动器另有 `SLINT_SCALE_FACTOR`，见「物理屏仪表（GPU 面板）」。
 
 示例：
 

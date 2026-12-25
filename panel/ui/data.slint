@@ -206,12 +206,6 @@ export global Tok {
     in-out property <int> streams: 0;
     in-out property <string> tps-line: "";
     in-out property <string> tps-area: "";
-    // 竖屏版（484 宽盒）——横竖两版都生成，切换零等待
-    in-out property <string> tps-line-p: "";
-    in-out property <string> tps-area-p: "";
-    // 竖屏半宽卡（223 宽盒）
-    in-out property <string> tps-line-s: "";
-    in-out property <string> tps-area-s: "";
     in-out property <string> tps-info: "滑窗均值 0 · 峰值 0 tokens/s";
     in-out property <string> last-req: "等待事件 …";
 
@@ -227,9 +221,6 @@ export global Tok {
     in-out property <float> cache7-num: 0.0;
     in-out property <string> trend-line: "";
     in-out property <string> trend-area: "";
-    // 竖屏版（484 宽盒）
-    in-out property <string> trend-line-p: "";
-    in-out property <string> trend-area-p: "";
     in-out property <string> trend-info: "--";
 
     in-out property <string> gw-state: "REST 异常";
@@ -294,14 +285,12 @@ export global Clk {
     in-out property <float> sun-halo: 0.7;
 }
 
-// ── 面板壳状态：页面切换 / 熄屏感知 / 竖屏模式 / 设置 ──
+// ── 面板壳状态：页面切换 / 熄屏感知 / 屏幕反转 / 设置 ──
 export global Ui {
     in-out property <int> page: 0;
     in-out property <int> page-count: 4;
     in-out property <bool> screen-on: true;
-    // 竖屏模式：窗口 540x1170 + 竖版布局（进程常量，切换 = 重启面板）
-    in-out property <bool> portrait: false;
-    // 屏幕反转：在当前朝向上再翻 180°（settings 表 display.flip，切换 = 重启面板）
+    // 屏幕反转：竖屏上再翻 180°（settings 表 display.flip，切换 = 重启面板）
     in-out property <bool> flip: false;
     // 面板版本（设置页「关于」展示，Rust 启动时写入）
     in-out property <string> panel-version: "";
@@ -344,9 +333,6 @@ export global Ui {
         page-changed();
     }
     callback toggle-theme();
-    // 设置页手动选方向（true=竖屏）：设备上写 settings 表 display.orientation 后退出重启；
-    // macOS 预览直接热切换布局
-    callback set-orientation(bool);
     // 设置页屏幕反转（true=翻转 180°）：写 settings 表 display.flip 后退出重启
     callback set-flip(bool);
     // 设置页亮度滑块（percent 2–100）：设备上 POST /api/hardware/brightness（写背光节点），

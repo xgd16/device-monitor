@@ -1,5 +1,5 @@
-// 第 4 页（横屏 1142x404）：设置。台面仪表宽幅版——左列控制项，右列系统与电源。
-// 选中态 = 底部 3px 主墨线（与竖屏同一语汇）；不画大色块、不用圆角卡片。
+// 第 4 页（竖屏 508x992）：设置。控制项与系统信息纵向排列。
+// 选中态 = 底部 3px 主墨线；不画大色块、不用圆角卡片。
 // 亮度：滑块直接调背光（Rust 侧写 /sys/class/backlight），拖动中 Ui.bright-drag 置位，
 // 避免 4s 轮询的旧值把旋钮拽回去。
 import { Theme } from "theme.slint";
@@ -84,389 +84,10 @@ component BrightSlider inherits Rectangle {
     }
 }
 
-// ── 横屏版（1142x404）：左列控制 / 右列系统与电源 ──
-export component PageSettings inherits Rectangle {
-    in property <int> idx: 3;
-    x: (root.idx - Ui.page) * ((root.idx - Ui.page) <= 0 ? 395px : 1142px);
-    animate x {
-        duration: 520ms;
-        easing: ease-out;
-    }
-    width: 1142px;
-    height: 404px;
-    property <bool> act: Ui.page == root.idx;
-    opacity: act ? 1.0 : 0.0;
-    animate opacity {
-        duration: 420ms;
-        easing: ease-out;
-        delay: 40ms;
-    }
-
-    // 舱位分隔
-    Rectangle {
-        x: 566px;
-        y: 0px;
-        width: 1px;
-        height: 404px;
-        background: Theme.border;
-    }
-
-    // ═══ 左列 0–560：显示方向 / 外观主题 / 屏幕亮度 ═══
-    SheetHead {
-        x: 0px;
-        y: 0px;
-        width: 560px;
-        title: "显示方向";
-    }
-    Rectangle {
-        x: 0px;
-        y: 28px;
-        width: 560px;
-        height: 56px;
-        border-radius: 4px;
-        background: Theme.card;
-        border-width: 1px;
-        border-color: Theme.border;
-    }
-    SegItem {
-        x: 4px;
-        y: 32px;
-        width: 180px;
-        height: 48px;
-        label: "横屏";
-        sub: "1170 × 540";
-        sel: !Ui.portrait;
-        pick => {
-            Ui.set-orientation(false);
-        }
-    }
-    SegItem {
-        x: 190px;
-        y: 32px;
-        width: 180px;
-        height: 48px;
-        label: "竖屏";
-        sub: "540 × 1170";
-        sel: Ui.portrait;
-        pick => {
-            Ui.set-orientation(true);
-        }
-    }
-    SegItem {
-        x: 376px;
-        y: 32px;
-        width: 180px;
-        height: 48px;
-        label: "反转";
-        sub: "再翻 180°";
-        sel: Ui.flip;
-        pick => {
-            Ui.set-flip(!Ui.flip);
-        }
-    }
-    Text {
-        x: 0px;
-        y: 90px;
-        width: 560px;
-        height: 16px;
-        text: "当前 " + (Ui.portrait ? "竖屏 540 × 1170" : "横屏 1170 × 540") + (Ui.flip ? " · 已反转" : "") + " · 切换会重启面板（约 5 秒）";
-        font-size: 8.5px;
-        color: Theme.muted;
-        font-family: Theme.font-body;
-        overflow: elide;
-        vertical-alignment: TextVerticalAlignment.center;
-    }
-
-    SheetHead {
-        x: 0px;
-        y: 124px;
-        width: 560px;
-        title: "外观主题";
-    }
-    Rectangle {
-        x: 0px;
-        y: 152px;
-        width: 560px;
-        height: 56px;
-        border-radius: 4px;
-        background: Theme.card;
-        border-width: 1px;
-        border-color: Theme.border;
-    }
-    SegItem {
-        x: 4px;
-        y: 156px;
-        width: 274px;
-        height: 48px;
-        label: "深色";
-        sub: "夜间友好";
-        sel: Theme.dark;
-        pick => {
-            if (!Theme.dark) {
-                Ui.toggle-theme();
-            }
-        }
-    }
-    SegItem {
-        x: 282px;
-        y: 156px;
-        width: 274px;
-        height: 48px;
-        label: "浅色";
-        sub: "强光可读";
-        sel: !Theme.dark;
-        pick => {
-            if (Theme.dark) {
-                Ui.toggle-theme();
-            }
-        }
-    }
-    Text {
-        x: 0px;
-        y: 214px;
-        width: 560px;
-        height: 16px;
-        text: "当前 " + (Theme.dark ? "深色" : "浅色") + " · 立即生效并写入 settings 表";
-        font-size: 8.5px;
-        color: Theme.muted;
-        font-family: Theme.font-body;
-        overflow: elide;
-        vertical-alignment: TextVerticalAlignment.center;
-    }
-
-    SheetHead {
-        x: 0px;
-        y: 248px;
-        width: 560px;
-        title: "屏幕亮度";
-    }
-    Text {
-        x: 0px;
-        y: 276px;
-        height: 32px;
-        text: "亮度";
-        font-size: 9.5px;
-        color: Theme.muted;
-        font-family: Theme.font-body;
-        vertical-alignment: TextVerticalAlignment.center;
-    }
-    FlipText {
-        x: 0px;
-        y: 272px;
-        width: 560px;
-        height: 40px;
-        text: Ui.brightness-text;
-        font-size: 34px;
-        font-weight: 700;
-        ink: Theme.emphasis;
-        h-align: TextHorizontalAlignment.right;
-        animate-enabled: Ui.page == root.idx && !Ui.bright-drag;
-        duration: 220ms;
-    }
-    BrightSlider {
-        x: 0px;
-        y: 310px;
-        width: 560px;
-        height: 54px;
-        value: Ui.brightness;
-        tint: Theme.emphasis;
-        changed(v) => {
-            Ui.brightness = v;
-            Ui.set-brightness(v);
-        }
-        grabbed => {
-            Ui.bright-drag = true;
-        }
-        released => {
-            Ui.bright-drag = false;
-        }
-    }
-    Text {
-        x: 0px;
-        y: 368px;
-        width: 560px;
-        height: 12px;
-        text: "拖动即时生效 · 下限 2% · 背光 /sys/class/backlight/ae94000.dsi.0";
-        font-size: 8px;
-        color: Theme.muted;
-        font-family: Theme.font-body;
-        overflow: elide;
-        vertical-alignment: TextVerticalAlignment.center;
-    }
-
-    // ═══ 右列 572–1142：系统 / 电源与连接 ═══
-    SheetHead {
-        x: 572px;
-        y: 0px;
-        width: 570px;
-        title: "系统";
-    }
-    KeyRow {
-        x: 572px;
-        y: 28px;
-        width: 570px;
-        height: 32px;
-        k: "系统版本";
-        v: Sys.os-version;
-    }
-    KeyRow {
-        x: 572px;
-        y: 62px;
-        width: 570px;
-        height: 32px;
-        k: "内核版本";
-        v: Sys.kernel-version;
-    }
-    KeyRow {
-        x: 572px;
-        y: 96px;
-        width: 570px;
-        height: 32px;
-        k: "设备型号";
-        v: Sys.device-model;
-    }
-    KeyRow {
-        x: 572px;
-        y: 130px;
-        width: 570px;
-        height: 32px;
-        k: "面板版本";
-        v: "v" + Ui.panel-version;
-    }
-    KeyRow {
-        x: 572px;
-        y: 164px;
-        width: 570px;
-        height: 32px;
-        k: "IPv4";
-        v: Sys.ip;
-    }
-    KeyRow {
-        x: 572px;
-        y: 198px;
-        width: 570px;
-        height: 32px;
-        k: "运行时长";
-        v: Sys.uptime;
-    }
-    KeyRow {
-        x: 572px;
-        y: 232px;
-        width: 570px;
-        height: 32px;
-        k: "采集间隔";
-        v: "\{Sys.refresh-secs}s";
-    }
-    Rectangle {
-        x: 572px;
-        y: 268px;
-        width: 570px;
-        height: 1px;
-        background: Theme.border;
-    }
-
-    SheetHead {
-        x: 572px;
-        y: 276px;
-        width: 570px;
-        title: "电源与连接";
-    }
-    ActionBtn {
-        x: 572px;
-        y: 304px;
-        width: 110px;
-        height: 64px;
-        label: "WiFi";
-        sub: Sys.wifi-ok ? Sys.wifi-ssid : "未连接";
-        tint: Theme.fg;
-        pick => {
-            Wifi.open-wifi();
-        }
-    }
-    ActionBtn {
-        x: 687px;
-        y: 304px;
-        width: 110px;
-        height: 64px;
-        label: "蓝牙";
-        sub: Sys.bt-busy ? "切换中…" : (Sys.bt-on ? "已开启" : "已关闭");
-        tint: Sys.bt-on ? Theme.emphasis : Theme.muted;
-        enabled: !Sys.bt-busy;
-        pick => {
-            Ui.set-bluetooth(!Sys.bt-on);
-        }
-    }
-    ActionBtn {
-        x: 802px;
-        y: 304px;
-        width: 110px;
-        height: 64px;
-        label: "GPS";
-        sub: Sys.gps-busy ? "切换中…" : (Sys.gps-on ? (Sys.gps-fix == "" ? "已开启" : Sys.gps-fix) : "已关闭");
-        tint: Sys.gps-on ? Theme.emphasis : Theme.muted;
-        enabled: !Sys.gps-busy;
-        pick => {
-            Ui.set-gps(!Sys.gps-on);
-        }
-    }
-    ActionBtn {
-        x: 917px;
-        y: 304px;
-        width: 110px;
-        height: 64px;
-        label: "重启";
-        sub: "reboot";
-        tint: Theme.emphasis;
-        enabled: !Ui.power-busy;
-        pick => {
-            Ui.power-error = "";
-            Ui.power-pending = "reboot";
-        }
-    }
-    ActionBtn {
-        x: 1032px;
-        y: 304px;
-        width: 110px;
-        height: 64px;
-        label: "关机";
-        sub: "poweroff";
-        tint: Theme.error;
-        enabled: !Ui.power-busy;
-        pick => {
-            Ui.power-error = "";
-            Ui.power-pending = "poweroff";
-        }
-    }
-    Text {
-        x: 572px;
-        y: 372px;
-        width: 570px;
-        height: 14px;
-        text: Sys.gps-error != "" ? Sys.gps-error : (Sys.bt-error != "" ? Sys.bt-error : "重启 / 关机需二次确认；操作会中断采集与面板显示");
-        font-size: 8.5px;
-        color: (Sys.gps-error != "" || Sys.bt-error != "") ? Theme.error : Theme.muted;
-        font-family: Theme.font-body;
-        overflow: elide;
-        vertical-alignment: TextVerticalAlignment.center;
-    }
-    Text {
-        x: 572px;
-        y: 386px;
-        width: 570px;
-        height: 12px;
-        text: "配置存 SQLite settings 表（display.* / network.*）· GPS 由 perseus-gps 托管";
-        font-size: 8px;
-        color: Theme.muted;
-        font-family: Theme.font-body;
-        overflow: elide;
-        vertical-alignment: TextVerticalAlignment.center;
-    }
-}
-
 // ── 竖屏版（508x992）：控制面板 ──
 // 控件是「轨道 + 盖印」：一条细描边轨道里，选中格填主墨、字反白；
 // 破坏性操作（重启/关机）单独放在页面底部的「电源与连接」区，远离上面的误触区。
-export component PageSettingsP inherits Rectangle {
+export component PageSettings inherits Rectangle {
     in property <int> idx: 3;
     x: (root.idx - Ui.page) * ((root.idx - Ui.page) <= 0 ? 256px : 508px);
     animate x {
@@ -483,12 +104,12 @@ export component PageSettingsP inherits Rectangle {
         delay: 40ms;
     }
 
-    // ═══ 显示方向 ═══ 0–118
+    // ═══ 屏幕反转 ═══ 0–118
     SheetHead {
         x: 0px;
         y: 0px;
         width: 508px;
-        title: "显示方向";
+        title: "屏幕反转";
     }
     Rectangle {
         x: 0px;
@@ -503,34 +124,10 @@ export component PageSettingsP inherits Rectangle {
     SegItem {
         x: 4px;
         y: 36px;
-        width: 164px;
+        width: 500px;
         height: 56px;
-        label: "横屏";
-        sub: "1170 × 540";
-        sel: !Ui.portrait;
-        pick => {
-            Ui.set-orientation(false);
-        }
-    }
-    SegItem {
-        x: 172px;
-        y: 36px;
-        width: 164px;
-        height: 56px;
-        label: "竖屏";
-        sub: "540 × 1170";
-        sel: Ui.portrait;
-        pick => {
-            Ui.set-orientation(true);
-        }
-    }
-    SegItem {
-        x: 340px;
-        y: 36px;
-        width: 164px;
-        height: 56px;
-        label: "反转";
-        sub: "再翻 180°";
+        label: "反转屏幕";
+        sub: Ui.flip ? "已反转 180°（点击恢复）" : "正常方向（点击翻转 180°）";
         sel: Ui.flip;
         pick => {
             Ui.set-flip(!Ui.flip);
@@ -540,7 +137,7 @@ export component PageSettingsP inherits Rectangle {
         x: 0px;
         y: 104px;
         width: 508px;
-        text: "当前 " + (Ui.portrait ? "竖屏 540 × 1170" : "横屏 1170 × 540") + (Ui.flip ? " · 已反转" : "") + " · 切换会重启面板（约 5 秒）";
+        text: "固定竖屏 540 × 1170" + (Ui.flip ? " · 已反转" : "") + " · 切换会重启面板（约 5 秒）";
         font-size: 8.5px;
         color: Theme.muted;
         font-family: Theme.font-body;

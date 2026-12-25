@@ -8,7 +8,6 @@ pub mod charge;
 pub mod cpu;
 pub mod disk;
 pub mod hardware;
-pub mod hotkeys;
 pub mod memory;
 pub mod mihomo;
 pub mod network;

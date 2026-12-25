@@ -74,20 +74,14 @@ async fn main() {
         refresh_secs: refresh_secs.clone(),
     };
 
-    // ── 启动电源键 / 音量键监听 ──
+    // ── 启动电源键监听 ──
     // 电源键：单击熄/亮屏、双击手电筒（与 Web 端硬件接口共享同一状态）。
-    // 音量键：双击音量上翻转物理屏朝向并写 settings 表，面板下次启动按新值渲染。
     collector::power_key::start_listener();
-    collector::hotkeys::start_listener();
     // 熄屏状态可能早于服务启动：先按背光同步一次触摸屏抑制，
     // 否则熄屏状态下的重启会让黑屏触摸重新生效。
     if let Err(e) = collector::hardware::set_touch_inhibited(!collector::hardware::screen_on()) {
         tracing::warn!("触摸屏抑制初始化失败: {}", e);
     }
-    // 朝向状态与落盘对齐：Web 端 /api/system/rotation 展示与双击翻转都依赖它；
-    // 不初始化会出现「展示 rot90 而实际 rot270」以及第一次双击写回原值的假失灵。
-    crate::collector::hotkeys::set_rot270(device_monitor_settings::global().rot270());
-
     // ── 后台采集任务 ──
     let db_bg = db.clone();
     let ae_bg = alert_engine.clone();
@@ -208,10 +202,6 @@ async fn main() {
         .route("/system/overview", get(api::system::overview))
         .route("/system/info", get(api::system::info))
         .route("/system/refresh", get(api::system::get_refresh).post(api::system::set_refresh))
-        .route(
-            "/system/rotation",
-            get(crate::api::system::get_rotation).post(crate::api::system::set_rotation),
-        )
         .route("/system/power", post(api::system::power_control))
         .route("/cpu", get(api::cpu::cpu_info))
         .route("/cpu/governor", get(api::cpu::get_governor).post(api::cpu::set_governor))

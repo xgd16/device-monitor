@@ -1,6 +1,5 @@
-// 面板壳层：横屏 1170x540 / 竖屏 540x1170 逻辑分辨率（SLINT_SCALE_FACTOR=2 → 物理 2340x1080）。
-// 结构：顶栏（状态/主机/页签/时钟）+ 翻页容器（滑动切换）+ 底栏（IP/速率/VPN/主题/页码）。
-// 竖屏模式是进程常量（Ui.portrait，由 Rust 侧启动时决定），切换 = 面板重启换向。
+// 面板壳层：固定竖屏 540x1170 逻辑分辨率（SLINT_SCALE_FACTOR=2 → 物理 1080x2340）。
+// 结构：顶栏（状态/主机/时钟/模式选择器）+ 翻页容器（滑动切换）+ 底栏（IP/收发/页标/主题）。
 import { Theme } from "theme.slint";
 import { Sys, Clk, Ui, Vpn, Wifi } from "data.slint";
 import { FlipClock, LiveDot, Mono, Tick, WifiSignal } from "widgets.slint";
@@ -8,10 +7,6 @@ import { PageSystem } from "page-system.slint";
 import { PageToken } from "page-token.slint";
 import { PageClock } from "page-clock.slint";
 import { PageSettings } from "page-settings.slint";
-import { PageSystemP } from "page-system.slint";
-import { PageTokenP } from "page-token.slint";
-import { PageClockP } from "page-clock.slint";
-import { PageSettingsP } from "page-settings.slint";
 import { WifiOverlay } from "wifi.slint";
 import { VpnOverlay } from "vpn.slint";
 
@@ -51,16 +46,16 @@ component DialogBtn inherits Rectangle {
     }
 }
 
-// 电源确认卡片：横竖屏共用，尺寸随 Ui.portrait 切换。
+// 电源确认卡片。
 // 只在 Ui.power-pending 非空时由 App 挂载；确认后切换成「正在重启/关机…」，
 // 不再接受点击（Ui.power-busy）。
 component PowerDialog inherits Rectangle {
     property <length> pad: 24px;
     property <length> btn-y: root.height - 72px;
-    // 横竖屏统一为台面仪表的方角 + 主墨（确认层是面板的一部分，不是另一套皮肤）。
+    // 台面仪表的方角 + 主墨（确认层是面板的一部分，不是另一套皮肤）。
     property <color> tint: Ui.power-pending == "reboot" ? Theme.emphasis : Theme.error;
-    width: Ui.portrait ? 468px : 520px;
-    height: Ui.power-busy ? 190px : (Ui.portrait ? 300px : 250px);
+    width: 468px;
+    height: Ui.power-busy ? 190px : 300px;
     animate height {
         duration: 160ms;
         easing: ease-out;
@@ -178,8 +173,8 @@ export { Sys, Clk, Ui, Tok, Vpn, Wifi } from "data.slint";
 export { CoreRow, ThermalRow, ProcRow, SvcRow, RankRow, ChanRow, KeyRow, CityRow, ProgRow, WifiRow, VpnNode } from "data.slint";
 
 export component App inherits Window {
-    width: Ui.portrait ? 540px : 1170px;
-    height: Ui.portrait ? 1170px : 540px;
+    width: 540px;
+    height: 1170px;
     background: Theme.bg;
     default-font-family: Theme.font-body;
     // WiFi / 代理弹窗淡入淡出（常驻挂载，关闭时等 presence 归零再隐藏外层 Clip）
@@ -226,359 +221,9 @@ export component App inherits Window {
             reject
         }
 
-        // ── 横屏壳（1170x540）：同一块台面仪表的宽幅版 ──
-        // 顶轨 0–64（状态灯/主机/四格页签/时钟），内容 64–468（页面 1142x404），
-        // 底轨 468–540（IP/收发/VPN/页标/主题）。两条填充横轨 + 连续面板，
-        // 分组靠标题 + 发丝线，不画卡片框、不铺氛围光。
-        if !Ui.portrait: Rectangle {
-            x: 0px;
-            y: 0px;
-            width: 100%;
-            height: 100%;
-
-            // ── 顶轨 ──
-            Rectangle {
-                x: 0px;
-                y: 0px;
-                width: 100%;
-                height: 64px;
-                background: Theme.card;
-            }
-            Rectangle {
-                x: 0px;
-                y: 63px;
-                width: 100%;
-                height: 1px;
-                background: Theme.border;
-            }
-            LiveDot {
-                x: 18px;
-                y: 14px;
-                tint: Sys.online ? Theme.success : Theme.error;
-                on: Sys.online;
-            }
-            Text {
-                x: 34px;
-                y: 6px;
-                width: 310px;
-                height: 24px;
-                text: Sys.hostname;
-                font-size: 15px;
-                font-weight: 700;
-                color: Theme.emphasis;
-                vertical-alignment: TextVerticalAlignment.center;
-                overflow: elide;
-            }
-            Text {
-                x: 34px;
-                y: 30px;
-                width: 310px;
-                height: 14px;
-                text: "Mi Mix 3 · 运行 " + Sys.uptime + " · 采集 \{Sys.refresh-secs}s";
-                font-size: 9px;
-                color: Theme.muted;
-                vertical-alignment: TextVerticalAlignment.center;
-                overflow: elide;
-            }
-            // 四格页签：等宽 110，选中格下方 2px 主墨线（与竖屏同一语汇）
-            for i in [0, 1, 2, 3]: Rectangle {
-                x: 365px + i * 110px;
-                y: 12px;
-                width: 110px;
-                height: 44px;
-                accessible-role: button;
-                accessible-label: ["系统监控", "Token 用量", "时钟", "设置"][i];
-                Text {
-                    x: 0px;
-                    width: 100%;
-                    height: 100%;
-                    y: Theme.text-nudge;
-                    text: ["系统监控", "Token 用量", "时钟", "设置"][i];
-                    font-size: 11px;
-                    font-weight: Ui.page == i ? 700 : 400;
-                    color: Ui.page == i ? Theme.emphasis : Theme.muted;
-                    horizontal-alignment: TextHorizontalAlignment.center;
-                    vertical-alignment: TextVerticalAlignment.center;
-                }
-                TouchArea {
-                    clicked => {
-                        Ui.go(i);
-                    }
-                }
-            }
-            Rectangle {
-                x: 365px + Ui.page * 110px;
-                y: 61px;
-                width: 110px;
-                height: 2px;
-                background: Theme.emphasis;
-                animate x {
-                    duration: 240ms;
-                    easing: ease-out;
-                }
-            }
-            // 顶栏右侧状态簇：WiFi 强度 + 时钟（手机式：图标贴着时间左侧）
-            WifiSignal {
-                x: 922px;
-                y: 20px;
-                dbm: Sys.wifi-signal;
-                on: Sys.wifi-ok;
-            }
-            FlipClock {
-                x: 960px;
-                y: 4px;
-                width: 196px;
-                height: 34px;
-                h1: Clk.hh1;
-                h2: Clk.hh2;
-                m1: Clk.mm1;
-                m2: Clk.mm2;
-                s1: Clk.ss1;
-                s2: Clk.ss2;
-                font-size: 26px;
-                font-weight: 700;
-                ink: Theme.emphasis;
-                align-right: true;
-                animate-enabled: Ui.screen-on;
-            }
-            Text {
-                x: 960px;
-                y: 38px;
-                width: 196px;
-                height: 16px;
-                text: Clk.date-line;
-                font-size: 9px;
-                color: Theme.muted;
-                horizontal-alignment: TextHorizontalAlignment.right;
-                vertical-alignment: TextVerticalAlignment.center;
-            }
-
-            // ── 页面容器（横向滑动切换）──
-            Rectangle {
-                x: 14px;
-                y: 64px;
-                width: 1142px;
-                height: 404px;
-                clip: true;
-                // 空白区域由这层 TouchArea 处理翻页；页内交互控件通过 SwipeTouchArea
-                // 同样转发横向滑动，只有亮度滑块保留自身的横向拖动语义。
-                TouchArea {
-                    property <length> press-x: 0px;
-                    property <length> press-y: 0px;
-                    pointer-event(e) => {
-                        if (e.kind == PointerEventKind.down) {
-                            press-x = self.mouse-x;
-                            press-y = self.mouse-y;
-                        }
-                        if (e.kind == PointerEventKind.up) {
-                            let dx = self.mouse-x - press-x;
-                            let dy = self.mouse-y - press-y;
-                            if (dx > 90px && dx > abs(dy)) {
-                                Ui.prev();
-                            }
-                            if (dx < -90px && -dx > abs(dy)) {
-                                Ui.next();
-                            }
-                        }
-                    }
-                }
-                PageSystem {
-                    idx: 0;
-                    y: 0px;
-                }
-                PageToken {
-                    idx: 1;
-                    y: 0px;
-                }
-                PageClock {
-                    idx: 2;
-                    y: 0px;
-                }
-                PageSettings {
-                    idx: 3;
-                    y: 0px;
-                }
-            }
-
-            // ── 底轨 ──
-            Rectangle {
-                x: 0px;
-                y: 468px;
-                width: 100%;
-                height: 72px;
-                background: Theme.card;
-            }
-            Rectangle {
-                x: 0px;
-                y: 468px;
-                width: 100%;
-                height: 1px;
-                background: Theme.border;
-            }
-            Text {
-                x: 16px;
-                y: 486px;
-                height: 36px;
-                text: "IPv4";
-                font-size: 8.5px;
-                color: Theme.muted;
-                vertical-alignment: TextVerticalAlignment.center;
-            }
-            Mono {
-                x: 44px;
-                y: 486px;
-                width: 136px;
-                height: 36px;
-                text: Sys.ip;
-                font-size: 10.5px;
-                color: Theme.fg;
-                vertical-alignment: TextVerticalAlignment.center;
-            }
-            Mono {
-                x: 190px;
-                y: 486px;
-                width: 110px;
-                height: 36px;
-                text: "↓ " + Sys.rx;
-                font-size: 9.5px;
-                color: Theme.info;
-                vertical-alignment: TextVerticalAlignment.center;
-            }
-            Mono {
-                x: 308px;
-                y: 486px;
-                width: 110px;
-                height: 36px;
-                text: "↑ " + Sys.tx;
-                font-size: 9.5px;
-                color: Theme.accent2;
-                vertical-alignment: TextVerticalAlignment.center;
-            }
-            Text {
-                x: 430px;
-                y: 486px;
-                width: 40px;
-                height: 36px;
-                text: Sys.vpn-kind;
-                font-size: 8.5px;
-                color: Theme.muted;
-                vertical-alignment: TextVerticalAlignment.center;
-            }
-            Text {
-                x: 470px;
-                y: 486px;
-                width: 396px;
-                height: 36px;
-                text: Sys.vpn-node;
-                font-size: 10px;
-                font-weight: 700;
-                color: Sys.vpn-ok ? Theme.success : Theme.muted;
-                overflow: elide;
-                vertical-alignment: TextVerticalAlignment.center;
-            }
-            // 可点提示：VPN 行 = 代理控制入口
-            Text {
-                x: 868px;
-                y: 486px;
-                width: 12px;
-                height: 36px;
-                text: "▾";
-                font-size: 8px;
-                color: Theme.muted;
-                horizontal-alignment: TextHorizontalAlignment.center;
-                vertical-alignment: TextVerticalAlignment.center;
-            }
-            // 整行（TUN 标签 + 节点名）可点，打开代理控制弹窗
-            TouchArea {
-                x: 430px;
-                y: 474px;
-                width: 450px;
-                height: 60px;
-                enabled: Sys.vpn-ok;
-                clicked => {
-                    Vpn.open-vpn();
-                }
-            }
-            HorizontalLayout {
-                x: 884px;
-                y: 488px;
-                width: 84px;
-                height: 32px;
-                spacing: 6px;
-                Tick {
-                    active: Ui.page == 0;
-                    idx: 0;
-                    pick => {
-                        Ui.go(0);
-                    }
-                }
-                Tick {
-                    active: Ui.page == 1;
-                    idx: 1;
-                    pick => {
-                        Ui.go(1);
-                    }
-                }
-                Tick {
-                    active: Ui.page == 2;
-                    idx: 2;
-                    pick => {
-                        Ui.go(2);
-                    }
-                }
-                Tick {
-                    active: Ui.page == 3;
-                    idx: 3;
-                    pick => {
-                        Ui.go(3);
-                    }
-                }
-            }
-            Mono {
-                x: 986px;
-                y: 486px;
-                width: 96px;
-                height: 36px;
-                text: "第 \{(Ui.page + 1)} / 4 页";
-                font-size: 8.5px;
-                color: Theme.muted;
-                horizontal-alignment: TextHorizontalAlignment.right;
-                vertical-alignment: TextVerticalAlignment.center;
-            }
-            Rectangle {
-                x: 1090px;
-                y: 490px;
-                width: 46px;
-                height: 28px;
-                border-radius: 4px;
-                background: transparent;
-                border-width: 1px;
-                border-color: Theme.border;
-                Text {
-                    x: 0px;
-                    width: 100%;
-                    height: 100%;
-                    y: Theme.text-nudge;
-                    text: Theme.dark ? "浅色" : "深色";
-                    font-size: 8.5px;
-                    font-weight: 600;
-                    color: Theme.fg;
-                    horizontal-alignment: TextHorizontalAlignment.center;
-                    vertical-alignment: TextVerticalAlignment.center;
-                }
-                TouchArea {
-                    clicked => {
-                        Ui.toggle-theme();
-                    }
-                }
-            }
-        }
-
-        // ── 竖屏壳（540x1170）：台面仪表 ──
-        // 顶轨 0–104（状态灯/主机/时钟/四格模式选择器），内容 104–1096，
-        // 底轨 1096–1170（IP/收发/页标/主题）。整屏只有两条填充横轨，
-        // 中间是连续面板：分组靠标题 + 发丝线，不画卡片框。
-        if Ui.portrait: Rectangle {
+        // ── 顶轨 0–104 / 内容 104–1096 / 底轨 1096–1170 ──
+        // 整屏只有两条填充横轨，中间是连续面板：分组靠标题 + 发丝线，不画卡片框。
+        Rectangle {
             x: 0px;
             y: 0px;
             width: 100%;
@@ -727,19 +372,19 @@ export component App inherits Window {
                         }
                     }
                 }
-                PageSystemP {
+                PageSystem {
                     idx: 0;
                     y: 0px;
                 }
-                PageTokenP {
+                PageToken {
                     idx: 1;
                     y: 0px;
                 }
-                PageClockP {
+                PageClock {
                     idx: 2;
                     y: 0px;
                 }
-                PageSettingsP {
+                PageSettings {
                     idx: 3;
                     y: 0px;
                 }
@@ -864,7 +509,7 @@ export component App inherits Window {
             }
         }
 
-        // ── 电源确认层：横竖屏共用，盖住页面/底栏/滑动切页 ──
+        // ── 电源确认层：盖住页面/底栏/滑动切页 ──
         Rectangle {
             x: 0px;
             y: 0px;

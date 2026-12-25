@@ -5,8 +5,7 @@
 # 由 systemd device-monitor.service 调用（见 drop-in launcher.conf）。
 #
 # 可用环境变量：
-#   SCREEN_ROTATE=0|90|180|270  强制旋转方向（默认按 settings 表 display.* 计算）
-#   SLINT_SCALE_FACTOR           面板缩放（默认 2 → 逻辑 1170x540）
+#   SLINT_SCALE_FACTOR  面板缩放（默认 2 → 逻辑 540x1170 竖屏）
 
 DEPLOY_DIR="$(cd "$(dirname "$0")" && pwd)"
 BIN="$DEPLOY_DIR/target/release/device-monitor-server"
@@ -87,20 +86,17 @@ unbind_fbcon() {
   fi
 }
 
-# 触摸校准矩阵与屏幕朝向联动：Slint linuxkms 只旋转渲染、不对输入坐标做任何变换
+# 触摸校准矩阵与屏幕反转联动：Slint linuxkms 只旋转渲染、不对输入坐标做任何变换
 # （后端源码注释：implemented entirely inside the actual renderer），libinput 的
-# 校准矩阵是唯一修正点。横屏两个朝向互为 180° 对偶；竖屏 0 = 原生恒等、180 = 全翻转。
+# 校准矩阵是唯一修正点。固定竖屏：0° = 原生恒等，180° = 全翻转。
 sync_touch_matrix() {
-  case "${1:-90}" in
-    270) _m="0 -1 1 1 0 0" ;; # x=1-ty, y=tx
-    0) _m="1 0 0 0 1 0" ;;    # 竖屏原生：px=tx, py=ty（由 rot90 基准推导）
-    180) _m="-1 0 1 0 -1 1" ;; # 竖屏倒置：px=1-tx, py=1-ty
-    *) _m="0 1 0 -1 0 1" ;;   # x=ty, y=1-tx（实测校准基准）
+  case "${1:-0}" in
+    180) _m="-1 0 1 0 -1 1" ;; # 竖屏反转：px=1-tx, py=1-ty
+    *) _m="1 0 0 0 1 0" ;;     # 竖屏原生：px=tx, py=ty
   esac
   _rule=/etc/udev/rules.d/70-stmfts-rotation.rules
-  _want='# stmfts 触摸校准矩阵 —— 由 device-monitor-launcher.sh 随屏幕朝向自动维护（矩阵行勿手改）
-# rot90 = 0 1 0 -1 0 1（基准，2026-09-27 实测）；rot270 = 0 -1 1 1 0 0（180° 对偶）
-# rot0 = 1 0 0 0 1 0（竖屏原生）；rot180 = -1 0 1 0 -1 1（竖屏倒置）
+  _want='# stmfts 触摸校准矩阵 —— 由 device-monitor-launcher.sh 随屏幕反转自动维护（矩阵行勿手改）
+# 竖屏固定：0° = 1 0 0 0 1 0（原生）；180° = -1 0 1 0 -1 1（反转）
 # 注意六元组 = a b c / d e f：x'=a*x+b*y+c，y'=d*x+e*y+f（libinput 行主序）
 ACTION=="add|change", KERNEL=="event*", ATTRS{name}=="stmfts", ENV{LIBINPUT_CALIBRATION_MATRIX}="'"$_m"'"
 '
@@ -156,19 +152,17 @@ try_panel() {
 
   unbind_fbcon
   unblank_backlight
-  # 朝向：SCREEN_ROTATE 显式设置 > settings 表（display.rotation + orientation + flip）> 90
-  rotate="${SCREEN_ROTATE:-}"
-  if [ -z "$rotate" ]; then
-    if [ -x "$CONFIG_BIN" ]; then
-      rotate=$("$CONFIG_BIN" effective-rotation 2>/dev/null)
-      [ -n "$rotate" ] || log "警告: $CONFIG_BIN effective-rotation 失败，旋转回落 90"
-    else
-      log "警告: 未找到 $CONFIG_BIN，旋转回落 90（请先 cargo build --release）"
-    fi
+  # 方向：固定竖屏，settings 表 display.flip 决定 0°（原生）/ 180°（反转）
+  rotate=0
+  if [ -x "$CONFIG_BIN" ]; then
+    rotate=$("$CONFIG_BIN" effective-rotation 2>/dev/null) || rotate=""
+    [ -n "$rotate" ] || { log "警告: $CONFIG_BIN effective-rotation 失败，旋转回落 0"; rotate=0; }
+  else
+    log "警告: 未找到 $CONFIG_BIN，旋转回落 0（请先 cargo build --release）"
   fi
   case "$rotate" in
-    0 | 90 | 180 | 270) ;;
-    *) rotate=90 ;;
+    0 | 180) ;;
+    *) rotate=0 ;;
   esac
   # 触摸坐标修正必须与朝向一致，否则触摸整体反 180°（见函数注释）
   sync_touch_matrix "$rotate"
@@ -181,7 +175,7 @@ try_panel() {
     "$PANEL_BIN" >>"$PANEL_LOG" 2>&1 &
   panel_pid=$!
 
-  # 面板不提供 HTTP，健康标准 = 存活跑过 12 秒（DRAM 初始化/EGL 失败都会在几秒内退出）
+  # 面板不提供 HTTP，健康标准 = 存活跑过 12 秒（DRAM/Vulkan 初始化失败都会在几秒内退出）
   i=0
   while [ "$i" -lt 12 ]; do
     sleep 1

@@ -28,8 +28,6 @@ pub fn db_path() -> String {
 // ── key 常量 ─────────────────────────────────────────────────────────
 
 pub const KEY_REFRESH_SECS: &str = "ui.refresh_secs";
-pub const KEY_ROTATION: &str = "display.rotation";
-pub const KEY_ORIENTATION: &str = "display.orientation";
 pub const KEY_FLIP: &str = "display.flip";
 pub const KEY_BRIGHTNESS: &str = "display.brightness";
 pub const KEY_THEME: &str = "display.theme";
@@ -49,24 +47,14 @@ pub const KEY_BATTERY_DISCHARGE: &str = "battery.discharge";
 pub const REFRESH_CHOICES: &[u64] = &[1, 3, 5, 10];
 pub const DEFAULT_REFRESH_SECS: u64 = 5;
 
-/// 横屏朝向标识。存字符串，避免以后加反射/新朝向时数字含义漂移。
-pub const ROTATION_CHOICES: &[&str] = &["rot90", "rot270"];
-pub const DEFAULT_ROTATION: &str = "rot90";
-
-/// 物理摆位：横屏（默认）或竖屏。
-pub const ORIENTATION_CHOICES: &[&str] = &["landscape", "portrait"];
-pub const DEFAULT_ORIENTATION: &str = "landscape";
-
 /// 亮度下限（%）：2% ≈ 41/2047，仍可见；再低在强光下等于黑屏，且触摸再也调不回来。
 pub const MIN_BRIGHTNESS: u32 = 2;
 
 /// 旧版单行文本文件 → 新 key。启动时一次性导入并删除文件。
 const LEGACY_FILES: &[(&str, &str)] = &[
     (KEY_REFRESH_SECS, "refresh_secs.txt"),
-    (KEY_ROTATION, "rotation.txt"),
     (KEY_THEME, "panel-theme.txt"),
     (KEY_BRIGHTNESS, "panel-brightness.txt"),
-    (KEY_ORIENTATION, "panel-orientation.txt"),
     (KEY_FLIP, "panel-flip.txt"),
     (KEY_SUSPEND_ON_SCREEN_OFF, "panel-suspend.txt"),
     (KEY_GPS_ENABLED, "panel-gps.txt"),
@@ -79,8 +67,9 @@ const LEGACY_FILES: &[(&str, &str)] = &[
     (KEY_BATTERY_DISCHARGE, "battery_discharge.txt"),
 ];
 
-/// 旧屏 TUI 的遗留文件：不再有任何读取方，迁移时直接删除。
-const LEGACY_DELETE_ONLY: &[&str] = &["theme.txt"];
+/// 遗留文件：不再有任何读取方，迁移时直接删除。
+/// rotation.txt / panel-orientation.txt 属于已移除的横屏模式，也一并清理。
+const LEGACY_DELETE_ONLY: &[&str] = &["theme.txt", "rotation.txt", "panel-orientation.txt"];
 
 // ── 存储 ─────────────────────────────────────────────────────────────
 
@@ -182,12 +171,6 @@ impl Settings {
                 continue;
             };
             let value = raw.trim();
-            // 兼容更老版本：rotation.txt 可能只写 90 / 270。
-            let value = match (*key, value) {
-                (KEY_ROTATION, "90") => "rot90",
-                (KEY_ROTATION, "270") => "rot270",
-                _ => value,
-            };
             if !value.is_empty() && self.get(key).is_none() {
                 match self.insert_if_absent(key, value) {
                     Ok(true) => imported += 1,
@@ -246,45 +229,9 @@ impl Settings {
         self.set(KEY_REFRESH_SECS, &secs.to_string())
     }
 
-    // ── 物理屏朝向 ──────────────────────────────────────────────────
+    // ── 物理屏显示（固定竖屏）──────────────────────────────────────
 
-    /// 横屏朝向（rot90 / rot270），缺失或非法回落 rot90。
-    pub fn rotation(&self) -> String {
-        self.get(KEY_ROTATION)
-            .map(|s| s.trim().to_string())
-            .filter(|s| ROTATION_CHOICES.contains(&s.as_str()))
-            .unwrap_or_else(|| DEFAULT_ROTATION.to_string())
-    }
-
-    pub fn set_rotation(&self, rot: &str) -> Result<(), String> {
-        if !ROTATION_CHOICES.contains(&rot) {
-            return Err(format!("朝向仅支持 {ROTATION_CHOICES:?}"));
-        }
-        self.set(KEY_ROTATION, rot)
-    }
-
-    pub fn rot270(&self) -> bool {
-        self.rotation() == "rot270"
-    }
-
-    pub fn orientation(&self) -> String {
-        self.get(KEY_ORIENTATION)
-            .map(|s| s.trim().to_string())
-            .filter(|s| ORIENTATION_CHOICES.contains(&s.as_str()))
-            .unwrap_or_else(|| DEFAULT_ORIENTATION.to_string())
-    }
-
-    pub fn portrait(&self) -> bool {
-        self.orientation() == "portrait"
-    }
-
-    pub fn set_orientation(&self, mode: &str) -> Result<(), String> {
-        if !ORIENTATION_CHOICES.contains(&mode) {
-            return Err(format!("方向仅支持 {ORIENTATION_CHOICES:?}"));
-        }
-        self.set(KEY_ORIENTATION, mode)
-    }
-
+    /// 屏幕反转：竖屏上再翻 180°（默认 false）。
     pub fn flip(&self) -> bool {
         self.get_bool(KEY_FLIP).unwrap_or(false)
     }
@@ -293,10 +240,10 @@ impl Settings {
         self.set_bool(KEY_FLIP, flip)
     }
 
-    /// 由「横屏朝向 + 竖屏 + 反转」算出的最终 KMS 旋转（0/90/180/270）。
+    /// 当前生效的 KMS 旋转（竖屏固定 0° / 反转 180°）。
     /// 与启动器和面板必须保持同一套算法。
     pub fn effective_rotation(&self) -> u32 {
-        effective_kms_rotation(&self.rotation(), self.portrait(), self.flip())
+        effective_kms_rotation(self.flip())
     }
 
     // ── 主题 / 亮度 ─────────────────────────────────────────────────
@@ -410,19 +357,9 @@ fn init_schema(conn: &Connection) -> Result<(), String> {
 }
 
 /// 有效 KMS 旋转（与启动器 `sync_touch_matrix` 和面板启动逻辑同一套）：
-/// 横屏朝向 → 竖屏映射（90→0 / 270→180）→ 反转再加 180°。
-pub fn effective_kms_rotation(base: &str, portrait: bool, flip: bool) -> u32 {
-    let mut rot = match base.trim() {
-        "rot270" => 270,
-        _ => 90,
-    };
-    if portrait {
-        rot = (rot + 270) % 360;
-    }
-    if flip {
-        rot = (rot + 180) % 360;
-    }
-    rot
+/// 固定竖屏，反转时 180°。
+pub fn effective_kms_rotation(flip: bool) -> u32 {
+    if flip { 180 } else { 0 }
 }
 
 // ── 进程级单例 ───────────────────────────────────────────────────────
@@ -473,9 +410,8 @@ mod tests {
     fn defaults_are_stable() {
         let s = Settings::open_in_memory().unwrap();
         assert_eq!(s.refresh_secs(), DEFAULT_REFRESH_SECS);
-        assert_eq!(s.rotation(), "rot90");
-        assert!(!s.portrait());
         assert!(!s.flip());
+        assert_eq!(s.effective_rotation(), 0);
         assert!(s.theme_is_dark());
         assert_eq!(s.brightness(), None);
         assert!(!s.suspend_on_screen_off());
@@ -492,13 +428,11 @@ mod tests {
         assert!(s.set_refresh_secs(7).is_err());
         assert_eq!(s.refresh_secs(), 10); // 非法值不落库
 
-        s.set_rotation("rot270").unwrap();
-        assert!(s.rot270());
-        s.set_rotation("nope").unwrap_err();
-
-        s.set_orientation("portrait").unwrap();
         s.set_flip(true).unwrap();
-        assert_eq!(s.effective_rotation(), 0); // 270 → 180 → 反转再 +180 → 0
+        assert!(s.flip());
+        assert_eq!(s.effective_rotation(), 180);
+        s.set_flip(false).unwrap();
+        assert_eq!(s.effective_rotation(), 0);
 
         s.set_theme_dark(false).unwrap();
         assert!(!s.theme_is_dark());
@@ -514,37 +448,35 @@ mod tests {
     }
 
     #[test]
-    fn rotation_mapping_matches_launcher() {
-        assert_eq!(effective_kms_rotation("rot90", false, false), 90);
-        assert_eq!(effective_kms_rotation("rot270", false, false), 270);
-        assert_eq!(effective_kms_rotation("rot90", true, false), 0);
-        assert_eq!(effective_kms_rotation("rot270", true, false), 180);
-        assert_eq!(effective_kms_rotation("rot90", true, true), 180);
-        assert_eq!(effective_kms_rotation("rot270", false, true), 90);
-        assert_eq!(effective_kms_rotation("bogus", false, false), 90);
+    fn flip_mapping_matches_launcher() {
+        assert_eq!(effective_kms_rotation(false), 0);
+        assert_eq!(effective_kms_rotation(true), 180);
     }
 
     #[test]
     fn legacy_files_are_imported_and_removed() {
         let dir = temp_dir("migrate");
         std::fs::write(dir.join("refresh_secs.txt"), "10\n").unwrap();
-        std::fs::write(dir.join("rotation.txt"), "270\n").unwrap(); // 老格式：纯数字
+        std::fs::write(dir.join("rotation.txt"), "270\n").unwrap(); // 已移除横屏模式的遗留文件
+        std::fs::write(dir.join("panel-orientation.txt"), "landscape\n").unwrap();
         std::fs::write(dir.join("panel-theme.txt"), "light\n").unwrap();
         std::fs::write(dir.join("battery_capacity_mah.txt"), "2150.4\n").unwrap();
         std::fs::write(dir.join("panel-suspend.txt"), "1\n").unwrap();
         std::fs::write(dir.join("battery_discharge.txt"), "80 12.5 1765000000 0\n").unwrap();
 
         let s = Settings::open_in_memory().unwrap();
-        assert_eq!(s.migrate_legacy(&dir), 6);
+        assert_eq!(s.migrate_legacy(&dir), 5);
 
         assert_eq!(s.refresh_secs(), 10);
-        assert!(s.rot270());
         assert!(!s.theme_is_dark());
         assert_eq!(s.battery_capacity_mah(), 2150.4);
         assert!(s.suspend_on_screen_off());
         assert_eq!(s.battery_discharge_raw(), "80 12.5 1765000000 0");
 
         for (_, file) in LEGACY_FILES {
+            assert!(!dir.join(file).exists(), "{file} 应该已被删除");
+        }
+        for file in LEGACY_DELETE_ONLY {
             assert!(!dir.join(file).exists(), "{file} 应该已被删除");
         }
         assert_eq!(s.migrate_legacy(&dir), 0);

@@ -1,6 +1,6 @@
-//! 过渡 splash：横竖屏切换的黑屏窗口期占据 DRM 显示灰色过渡画面（仅 Linux 设备）。
+//! 过渡 splash：屏幕反转切换的黑屏窗口期占据 DRM 显示灰色过渡画面（仅 Linux 设备）。
 //!
-//! 生命周期（由 panel 的 on_set_orientation 在退出前拉起）：
+//! 生命周期（由 panel 的 on_set_flip 在退出前拉起）：
 //!   1. 打开 card0（此刻旧面板仍是 master → 自动获主失败），`acquire_master_lock`
 //!      每 20ms 轮询；旧面板 exit(0) 的瞬间获主成功。
 //!   2. dumb buffer 铺灰色 → set_crtc 上屏：切换起步阶段屏幕显示灰色而非黑屏。

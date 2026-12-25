@@ -4,7 +4,7 @@
 //! 通过本机 REST API（device-monitor-server :3000）与 XTokenHub（:9192）取数，
 //! 用 Slint linuxkms 后端直驱 DRM，GPU 合成，支持触摸翻页/切主题。
 //!
-//! 运行（设备）：`SLINT_SCALE_FACTOR=2 SLINT_KMS_ROTATION=90 device-monitor-panel`
+//! 运行（设备，固定竖屏）：`SLINT_SCALE_FACTOR=2 SLINT_KMS_ROTATION=0 device-monitor-panel`
 //! （环境变量缺省时代码内补默认值）。预览（macOS）：`cargo run -p device-monitor-panel -- --demo`。
 //!
 //! 数据节奏：
@@ -28,19 +28,12 @@ mod vpn;
 mod wifi;
 
 // ── 与页面约定固定的几何常量（改 .slint 必须同步）──
-/// 吞吐面积图盒子（page-token.slint 横屏 A 舱实时吞吐）
-const TPS_W: f32 = 352.0;
+/// 吞吐面积图盒子（page-token.slint 竖屏实时吞吐 508x80）
+const TPS_W: f32 = 508.0;
 const TPS_H: f32 = 80.0;
-/// 竖屏版图表盒（508 = 540 屏 - 2×16 边距），横竖两版同时生成
-const TPS_W_P: f32 = 508.0;
-/// 竖屏吞吐图高度（横版 72，竖版给到 80）
-const TPS_H_P: f32 = 80.0;
-/// 竖屏半宽卡（旧版残留，保留数据字段以兼容）
-const TPS_W_S: f32 = 223.0;
-/// 7 天趋势面积图盒子（横屏质量指标）
-const TREND_W: f32 = 374.0;
-const TREND_H: f32 = 48.0;
-const TREND_W_P: f32 = 508.0;
+/// 7 天趋势面积图盒子（page-token.slint 竖屏 508x40）
+const TREND_W: f32 = 508.0;
+const TREND_H: f32 = 40.0;
 /// 等化器柱数（CPU/内存历史，2s 采样 → 约 2 分钟窗口）
 const HIST_BARS: usize = 60;
 /// 吞吐滑窗点数（WS 2Hz → 约 30 秒）
@@ -151,23 +144,19 @@ static TPS_STREAMS: AtomicI32 = AtomicI32::new(0);
 static TPS_SEQ: AtomicU64 = AtomicU64::new(0);
 static TPS_SEQ_DONE: AtomicU64 = AtomicU64::new(0);
 
-// ── 横竖屏切换黑屏优化（B 档）────────────────────────────────────────────
+// ── 屏幕反转切换黑屏优化（B 档）────────────────────────────────────────────
 /// 面板退出前预写目标方向的触摸矩阵 udev 规则并立即注入（复刻启动器
 /// sync_touch_matrix 的规则内容；若字节不一致启动器会自行重写，只是退回慢路径）。
 /// 异步执行、不阻塞退出：把 udev reload/trigger/settle（1~13 秒）挪出切换关键路径。
-fn preset_touch_matrix(portrait: bool, flip: bool) {
-    let rotate =
-        device_monitor_settings::effective_kms_rotation(&device_monitor_settings::global().rotation(), portrait, flip);
+fn preset_touch_matrix(flip: bool) {
+    let rotate = device_monitor_settings::effective_kms_rotation(flip);
     let m = match rotate {
-        0 => "1 0 0 0 1 0",
         180 => "-1 0 1 0 -1 1",
-        270 => "0 -1 1 1 0 0",
-        _ => "0 1 0 -1 0 1",
+        _ => "1 0 0 0 1 0",
     };
     let want = format!(
-        "# stmfts 触摸校准矩阵 —— 由 device-monitor-launcher.sh 随屏幕朝向自动维护（矩阵行勿手改）\n\
-         # rot90 = 0 1 0 -1 0 1（基准，2026-09-27 实测）；rot270 = 0 -1 1 1 0 0（180° 对偶）\n\
-         # rot0 = 1 0 0 0 1 0（竖屏原生）；rot180 = -1 0 1 0 -1 1（竖屏倒置）\n\
+        "# stmfts 触摸校准矩阵 —— 由 device-monitor-launcher.sh 随屏幕反转自动维护（矩阵行勿手改）\n\
+         # 固定竖屏：0° = 1 0 0 0 1 0（原生）；180° = -1 0 1 0 -1 1（反转）\n\
          # 六元组 = a b c / d e f：x'=a*x+b*y+c，y'=d*x+e*y+f（libinput 行主序，勿想当然写单位阵）\n\
          ACTION==\"add|change\", KERNEL==\"event*\", ATTRS{{name}}==\"stmfts\", ENV{{LIBINPUT_CALIBRATION_MATRIX}}=\"{m}\"\n"
     );
@@ -274,7 +263,7 @@ fn main() {
             std::env::set_var("SLINT_SCALE_FACTOR", "2");
         }
         if std::env::var_os("SLINT_KMS_ROTATION").is_none() {
-            std::env::set_var("SLINT_KMS_ROTATION", "90");
+            std::env::set_var("SLINT_KMS_ROTATION", "0");
         }
     }
 
@@ -285,24 +274,14 @@ fn main() {
         .and_then(|v| v.parse::<i32>().ok())
         .unwrap_or(0);
 
-    // ── 屏幕方向（进程常量；切换 = 设置页写 settings 后退出、启动器重拉）──
-    // 优先级：PANEL_MODE env（调试）> settings 表 display.orientation > 横屏。
-    // 竖屏时按横屏朝向推导 KMS 旋转（90→0 / 270→180），保持「哪边朝上」的用户习惯不变。
+    // ── 屏幕方向（固定竖屏；反转 = 设置页写 settings 后退出、启动器重拉）──
     let stored = device_monitor_settings::global();
-    let mode = std::env::var("PANEL_MODE")
-        .ok()
-        .filter(|m| m == "portrait" || m == "landscape")
-        .unwrap_or_else(|| stored.orientation());
-    let portrait = mode == "portrait";
-    // 屏幕反转：settings 表 display.flip = 1 → 当前朝向再翻 180°（与启动器同一套算法）
     let flip = stored.flip();
     {
         // 后端在 app.run() 时才读该 env，此处覆盖启动器给的值（同一套设置同一套算法，结果一致）
-        let rot = device_monitor_settings::effective_kms_rotation(&stored.rotation(), portrait, flip);
+        let rot = stored.effective_rotation();
         unsafe { std::env::set_var("SLINT_KMS_ROTATION", rot.to_string()) };
-        if portrait {
-            eprintln!("[panel] 竖屏模式（SLINT_KMS_ROTATION={rot}，来源 {mode}）");
-        }
+        eprintln!("[panel] 竖屏模式（SLINT_KMS_ROTATION={rot}）");
         if flip {
             eprintln!("[panel] 屏幕反转开启（SLINT_KMS_ROTATION={rot}）");
         }
@@ -313,7 +292,6 @@ fn main() {
 
     let app = App::new().expect("无法创建 Slint 组件（检查字体/后端依赖）");
     let weak = app.as_weak();
-    app.global::<Ui>().set_portrait(portrait);
     app.global::<Ui>().set_flip(flip);
     app.global::<Ui>().set_panel_version(env!("CARGO_PKG_VERSION").into());
 
@@ -363,32 +341,7 @@ fn main() {
         });
     }
 
-    // 设置页手动选方向：设备上写 settings 后退出（启动器 ≤5s 按新方向重拉，KMS 旋转
-    // 与触摸矩阵由启动器联动）；macOS 预览无 DRM/触摸牵挂，直接热切换布局便于预览。
-    {
-        let w = weak.clone();
-        app.global::<Ui>().on_set_orientation(move |p: bool| {
-            if demo {
-                if let Some(ui) = w.upgrade() {
-                    ui.global::<Ui>().set_portrait(p);
-                }
-                return;
-            }
-            if p == portrait {
-                return;
-            }
-            let m = if p { "portrait" } else { "landscape" };
-            let _ = device_monitor_settings::global().set_orientation(m);
-            tracing_or_log(&format!("设置页手动切换方向 → {m}，退出由启动器按新方向拉起"));
-            // ── B 档：先把目标方向的触摸矩阵预写好（异步），再拉起过渡 splash，
-            //    然后才退出 —— splash 会在本进程退出瞬间接住 DRM 显示灰色画面。──
-            spawn_transition_splash();
-            preset_touch_matrix(p, flip);
-            std::process::exit(0);
-        });
-    }
-
-    // 设置页屏幕反转：写 settings 后退出（启动器按 90↔270 / 0↔180 重拉，
+    // 设置页屏幕反转：写 settings 后退出（启动器按 0↔180 重拉，
     // KMS 旋转与触摸矩阵都会跟着翻 180°）；demo 预览无 DRM，仅热切换状态便于看 UI。
     {
         let w = weak.clone();
@@ -404,8 +357,10 @@ fn main() {
             }
             let _ = device_monitor_settings::global().set_flip(f);
             tracing_or_log(&format!("设置页切换屏幕反转 → {f}，退出由启动器按新方向拉起"));
+            // ── B 档：先把目标方向的触摸矩阵预写好（异步），再拉起过渡 splash，
+            //    然后才退出 —— splash 会在本进程退出瞬间接住 DRM 显示灰色画面。──
             spawn_transition_splash();
-            preset_touch_matrix(portrait, f);
+            preset_touch_matrix(f);
             std::process::exit(0);
         });
     }
@@ -1072,8 +1027,6 @@ fn tick_now(ui: &App) {
                 wnd.iter().copied().collect()
             };
             let (line, area) = polyline(&vals, TPS_W, TPS_H, "");
-            let (line_p, area_p) = polyline(&vals, TPS_W_P, TPS_H_P, "");
-            let (line_s, area_s) = polyline(&vals, TPS_W_S, TPS_H, "");
             let cur = vals.last().copied().unwrap_or(0.0);
             let avg = if vals.is_empty() { 0.0 } else { vals.iter().sum::<f32>() / vals.len() as f32 };
             let peak = vals.iter().cloned().fold(0.0f32, f32::max);
@@ -1084,10 +1037,6 @@ fn tick_now(ui: &App) {
             tok.set_streams(TPS_STREAMS.load(Ordering::Relaxed));
             tok.set_tps_line(line.into());
             tok.set_tps_area(area.into());
-            tok.set_tps_line_p(line_p.into());
-            tok.set_tps_area_p(area_p.into());
-            tok.set_tps_line_s(line_s.into());
-            tok.set_tps_area_s(area_s.into());
             tok.set_tps_info(info.into());
         }
     }
@@ -2258,7 +2207,6 @@ fn apply_token(
         .map(|a| a.iter().map(|p| ji(p, "requests") as f32).collect())
         .unwrap_or_default();
     let (trend_line, trend_area) = polyline(&trend_pts, TREND_W, TREND_H, "");
-    let (trend_line_p, trend_area_p) = polyline(&trend_pts, TREND_W_P, TREND_H, "");
 
     let total_all: i64 =
         by_model.and_then(|m| m.as_array()).map(|a| a.iter().map(|r| ji(r, "requests")).sum()).unwrap_or(0);
@@ -2403,8 +2351,6 @@ fn apply_token(
         tok.set_cache7_num(hit7 as f32);
         tok.set_trend_line(trend_line.into());
         tok.set_trend_area(trend_area.into());
-        tok.set_trend_line_p(trend_line_p.into());
-        tok.set_trend_area_p(trend_area_p.into());
         tok.set_trend_info(trend_info.into());
         tok.set_lt_tokens(lt_tokens_s.into());
         tok.set_lt_peak(lt_peak_s.into());
@@ -2727,8 +2673,6 @@ fn spawn_demo(w: Weak<App>) {
                 }
                 let vals: Vec<f32> = tps.iter().copied().collect();
                 let (line, area) = polyline(&vals, TPS_W, TPS_H, "");
-                let (line_p, area_p) = polyline(&vals, TPS_W_P, TPS_H_P, "");
-                let (line_s, area_s) = polyline(&vals, TPS_W_S, TPS_H, "");
                 let cur = v;
                 let streams = if burst == 1 { 2 } else { 0 };
                 let last = "glm-4.7-plus · bigmodel 官方 · macbook-claude-code · 1.2万 tokens · ¥2.8140 · 6.4s";
@@ -2739,10 +2683,6 @@ fn spawn_demo(w: Weak<App>) {
                     tok.set_streams(streams);
                     tok.set_tps_line(line.into());
                     tok.set_tps_area(area.into());
-                    tok.set_tps_line_p(line_p.into());
-                    tok.set_tps_area_p(area_p.into());
-                    tok.set_tps_line_s(line_s.into());
-                    tok.set_tps_area_s(area_s.into());
                     tok.set_last_req(last.into());
                 })
                 .ok();
