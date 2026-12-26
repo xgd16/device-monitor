@@ -517,6 +517,7 @@ export component FilesAppView inherits Rectangle {
             y: 20px;
             width: 46px;
             height: 46px;
+            enabled: FilesApp.selection-mode || FilesApp.cwd != "/";
             clicked => {
                 if (FilesApp.selection-mode) {
                     FilesApp.exit-selection();
@@ -534,6 +535,7 @@ export component FilesAppView inherits Rectangle {
             background: Theme.card-alt;
             border-width: 1px;
             border-color: browse-back-ta.pressed ? Theme.emphasis.with-alpha(0.6) : Theme.border;
+            opacity: (FilesApp.selection-mode || FilesApp.cwd != "/") ? 1.0 : 0.4;
             Text {
                 x: 0px;
                 y: Theme.text-nudge;
@@ -549,7 +551,7 @@ export component FilesAppView inherits Rectangle {
         Text {
             x: 78px;
             y: 15px;
-            width: parent.width - 78px - 108px;
+            width: parent.width - 78px - 190px;
             height: 32px;
             text: FilesApp.selection-mode ? ("已选 " + FilesApp.sel-count + " 项") : FilesApp.cwd-name;
             font-size: 20px;
@@ -562,7 +564,7 @@ export component FilesAppView inherits Rectangle {
         Text {
             x: 78px;
             y: 49px;
-            width: parent.width - 78px - 108px;
+            width: parent.width - 78px - 190px;
             height: 18px;
             text: FilesApp.selection-mode ? "SELECTION · 勾选后使用底栏操作" : FilesApp.summary;
             font-size: 8px;
@@ -573,9 +575,9 @@ export component FilesAppView inherits Rectangle {
             overflow: elide;
         }
         if !FilesApp.selection-mode : BarBtn {
-            x: 436px;
+            x: 352px;
             y: 26px;
-            width: 88px;
+            width: 84px;
             height: 44px;
             label: "选择";
             enabled: FilesApp.entries.length > 0;
@@ -585,14 +587,25 @@ export component FilesAppView inherits Rectangle {
             }
         }
         if FilesApp.selection-mode : BarBtn {
-            x: 436px;
+            x: 352px;
             y: 26px;
-            width: 88px;
+            width: 84px;
             height: 44px;
             label: FilesApp.sel-all ? "取消全选" : "全选";
             strong: true;
             pick => {
                 FilesApp.select-all();
+            }
+        }
+        // 与「上一级」分开的显式退出键：返回桌面（主界面）
+        BarBtn {
+            x: 444px;
+            y: 26px;
+            width: 80px;
+            height: 44px;
+            label: "桌面";
+            pick => {
+                FilesApp.close();
             }
         }
 

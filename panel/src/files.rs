@@ -1500,11 +1500,11 @@ fn back(w: &Weak<App>) {
     }
     let cwd = { state().cwd.clone() };
     if cwd == "/" {
-        close(w);
-    } else {
-        let parent = ops::parent_path(&cwd);
-        start_load(w, &ui, parent, None, true);
+        // 根目录没有上一级：返回键只负责「上一级」，退出到桌面走顶栏「桌面」按钮
+        return;
     }
+    let parent = ops::parent_path(&cwd);
+    start_load(w, &ui, parent, None, true);
 }
 
 // ────────────────────────── 底部面板 / 位置 ──────────────────────────
