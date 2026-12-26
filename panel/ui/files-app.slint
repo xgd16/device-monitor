@@ -517,12 +517,11 @@ export component FilesAppView inherits Rectangle {
             y: 20px;
             width: 46px;
             height: 46px;
-            enabled: FilesApp.selection-mode || FilesApp.cwd != "/";
             clicked => {
                 if (FilesApp.selection-mode) {
                     FilesApp.exit-selection();
                 } else {
-                    FilesApp.back();
+                    FilesApp.close();
                 }
             }
         }
@@ -535,7 +534,6 @@ export component FilesAppView inherits Rectangle {
             background: Theme.card-alt;
             border-width: 1px;
             border-color: browse-back-ta.pressed ? Theme.emphasis.with-alpha(0.6) : Theme.border;
-            opacity: (FilesApp.selection-mode || FilesApp.cwd != "/") ? 1.0 : 0.4;
             Text {
                 x: 0px;
                 y: Theme.text-nudge;
@@ -551,7 +549,7 @@ export component FilesAppView inherits Rectangle {
         Text {
             x: 78px;
             y: 15px;
-            width: parent.width - 78px - 190px;
+            width: parent.width - 78px - 108px;
             height: 32px;
             text: FilesApp.selection-mode ? ("已选 " + FilesApp.sel-count + " 项") : FilesApp.cwd-name;
             font-size: 20px;
@@ -564,7 +562,7 @@ export component FilesAppView inherits Rectangle {
         Text {
             x: 78px;
             y: 49px;
-            width: parent.width - 78px - 190px;
+            width: parent.width - 78px - 108px;
             height: 18px;
             text: FilesApp.selection-mode ? "SELECTION · 勾选后使用底栏操作" : FilesApp.summary;
             font-size: 8px;
@@ -575,9 +573,9 @@ export component FilesAppView inherits Rectangle {
             overflow: elide;
         }
         if !FilesApp.selection-mode : BarBtn {
-            x: 352px;
+            x: 436px;
             y: 26px;
-            width: 84px;
+            width: 88px;
             height: 44px;
             label: "选择";
             enabled: FilesApp.entries.length > 0;
@@ -587,9 +585,9 @@ export component FilesAppView inherits Rectangle {
             }
         }
         if FilesApp.selection-mode : BarBtn {
-            x: 352px;
+            x: 436px;
             y: 26px;
-            width: 84px;
+            width: 88px;
             height: 44px;
             label: FilesApp.sel-all ? "取消全选" : "全选";
             strong: true;
@@ -597,32 +595,56 @@ export component FilesAppView inherits Rectangle {
                 FilesApp.select-all();
             }
         }
-        // 与「上一级」分开的显式退出键：返回桌面（主界面）
-        BarBtn {
-            x: 444px;
-            y: 26px;
-            width: 80px;
-            height: 44px;
-            label: "桌面";
-            pick => {
-                FilesApp.close();
-            }
-        }
 
-        // ── 路径栏 100–144：点开位置与路径面板 ──
-        path-ta := TouchArea {
+        // ── 路径栏 100–144：独立「上一级」键 + 当前位置（点开位置与路径面板）──
+        up-ta := TouchArea {
             x: 16px;
             y: 100px;
-            width: 508px;
+            width: 86px;
+            height: 44px;
+            enabled: FilesApp.cwd != "/";
+            clicked => {
+                FilesApp.back();
+            }
+        }
+        Rectangle {
+            x: 16px;
+            y: 100px;
+            width: 86px;
+            height: 44px;
+            border-radius: 4px;
+            background: up-ta.pressed ? Theme.track : Theme.card-alt;
+            border-width: 1px;
+            border-color: up-ta.pressed ? Theme.emphasis.with-alpha(0.45) : Theme.border;
+            opacity: FilesApp.cwd != "/" ? 1.0 : 0.4;
+            Text {
+                x: 2px;
+                y: Theme.text-nudge;
+                width: 100%;
+                height: 100%;
+                text: "↑ 上一级";
+                font-size: 9.5px;
+                font-weight: 700;
+                color: Theme.emphasis;
+                font-family: Theme.font-body;
+                horizontal-alignment: TextHorizontalAlignment.center;
+                vertical-alignment: TextVerticalAlignment.center;
+                overflow: elide;
+            }
+        }
+        path-ta := TouchArea {
+            x: 110px;
+            y: 100px;
+            width: 414px;
             height: 44px;
             clicked => {
                 FilesApp.open-sheet("places");
             }
         }
         Rectangle {
-            x: 16px;
+            x: 110px;
             y: 100px;
-            width: 508px;
+            width: 414px;
             height: 44px;
             border-radius: 4px;
             background: path-ta.pressed ? Theme.track : Theme.card-alt;
@@ -631,7 +653,7 @@ export component FilesAppView inherits Rectangle {
             Text {
                 x: 14px;
                 y: Theme.text-nudge;
-                width: parent.width - 108px;
+                width: parent.width - 96px;
                 height: 100%;
                 text: FilesApp.cwd;
                 font-size: 10.5px;
@@ -641,9 +663,9 @@ export component FilesAppView inherits Rectangle {
                 overflow: elide;
             }
             Text {
-                x: parent.width - 90px;
+                x: parent.width - 82px;
                 y: Theme.text-nudge;
-                width: 76px;
+                width: 70px;
                 height: 100%;
                 text: "位置 ▾";
                 font-size: 9.5px;
