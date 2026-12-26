@@ -231,6 +231,9 @@ pub(crate) fn spawn_screen_watch(w: Weak<App>) {
                         if ui.global::<Terminal>().get_visible() {
                             terminal::force_close(&ui);
                         }
+                        if ui.global::<crate::FilesApp>().get_visible() {
+                            crate::files::force_close(&ui);
+                        }
                     }
                     if on {
                         tick_now(&ui);

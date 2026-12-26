@@ -1,7 +1,7 @@
 // 面板壳层：固定竖屏 540x1170 逻辑分辨率（SLINT_SCALE_FACTOR=2 → 物理 1080x2340）。
 // 结构：顶栏（状态/主机/时钟/模式选择器）+ 翻页容器（滑动切换）+ 底栏（IP/收发/页标/主题）。
 import { Theme } from "theme.slint";
-import { Sys, Clk, Ui, Keypad, Vpn, Wifi, Launcher, SettingsApp, Terminal } from "data.slint";
+import { Sys, Clk, Ui, Keypad, Vpn, Wifi, Launcher, SettingsApp, Terminal, FilesApp, FilePreview } from "data.slint";
 import { FlipClock, LiveDot, Mono, Tick, WifiSignal } from "widgets.slint";
 import { PageSystem } from "page-system.slint";
 import { PageToken } from "page-token.slint";
@@ -11,6 +11,7 @@ import { VpnOverlay } from "vpn.slint";
 import { LauncherSheet } from "launcher.slint";
 import { SettingsAppView } from "settings-app.slint";
 import { TerminalAppView } from "terminal-app.slint";
+import { FilesAppView } from "files-app.slint";
 
 // 电源确认层按钮：filled=true 为实底主操作，false 为次级「取消」。
 component DialogBtn inherits Rectangle {
@@ -171,8 +172,8 @@ component PowerDialog inherits Rectangle {
 
 // Rust 侧要访问的全局与结构体必须从主文件 re-export
 export { Theme } from "theme.slint";
-export { Sys, Clk, Ui, Tok, Vpn, Wifi, Launcher, SettingsApp, Terminal, Keypad } from "data.slint";
-export { CoreRow, ThermalRow, ProcRow, SvcRow, RankRow, ChanRow, KeyRow, CityRow, ProgRow, WifiRow, VpnNode, LauncherApp, KeyCap, KbPopupItem } from "data.slint";
+export { Sys, Clk, Ui, Tok, Vpn, Wifi, Launcher, SettingsApp, Terminal, Keypad, FilesApp, FilePreview } from "data.slint";
+export { CoreRow, ThermalRow, ProcRow, SvcRow, RankRow, ChanRow, KeyRow, CityRow, ProgRow, WifiRow, VpnNode, LauncherApp, KeyCap, KbPopupItem, FileRow, FilePlace, FileCrumb, FileAction, FilePropRow, FileRun, FileHexRow } from "data.slint";
 
 export component App inherits Window {
     width: 540px;
@@ -215,6 +216,12 @@ export component App inherits Window {
         duration: 240ms;
         easing: ease-out;
     }
+    // 文件管理 App 淡入淡出 + 面板上滑
+    property <float> files-presence: FilesApp.visible ? 1.0 : 0.0;
+    animate files-presence {
+        duration: 240ms;
+        easing: ease-out;
+    }
 
     FocusScope {
         width: 100%;
@@ -226,6 +233,9 @@ export component App inherits Window {
             // 终端打开时物理键盘输入转给终端（方向键/Tab/Backspace/可打印字符等）
             if (Terminal.visible) {
                 Terminal.hardware-key(e.text, e.modifiers.control, e.modifiers.alt);
+                return accept;
+            }
+            if (FilesApp.visible) {
                 return accept;
             }
             // 电源确认层 / WiFi / 代理弹窗 / 功能抽屉 / 设置 App 打开时吞掉所有按键，避免方向键在背后切页
@@ -434,6 +444,8 @@ export component App inherits Window {
                         && !Launcher.visible
                         && !SettingsApp.visible
                         && !Terminal.visible
+                        && !FilesApp.visible
+                        && !FilePreview.visible
                         && !Wifi.visible
                         && !Vpn.visible
                         && Ui.power-pending == "";
@@ -617,6 +629,20 @@ export component App inherits Window {
                 x: 0px;
                 y: (1.0 - root.terminal-presence) * 18px;
                 presence: root.terminal-presence;
+            }
+        }
+
+        // ── 文件管理 App：抽屉里的第三个 App，全屏覆盖 ──
+        Rectangle {
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 100%;
+            visible: root.files-presence > 0.001 || FilesApp.visible;
+            FilesAppView {
+                x: 0px;
+                y: (1.0 - root.files-presence) * 18px;
+                presence: root.files-presence;
             }
         }
 

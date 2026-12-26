@@ -630,3 +630,251 @@ export global Wifi {
     callback cancel-forget();
     callback confirm-forget();
 }
+
+// ── 文件管理 App（抽屉里的第三个 App）──
+export struct FileRow {
+    name: string,
+    path: string,
+    is-dir: bool,
+    is-symlink: bool,
+    // folder / text / image / archive / audio / video / pdf / binary
+    kind: string,
+    // 文件类型短标（TXT/JPG/ZIP…；文件夹为空）
+    ext: string,
+    // 副行：大小 · 修改时间（搜索结果显示所属目录路径）
+    meta: string,
+    selected: bool,
+    has-thumb: bool,
+    thumb: image,
+}
+
+export struct FilePlace {
+    title: string,
+    detail: string,
+    path: string,
+    // place / mount / recent
+    kind: string,
+}
+
+export struct FileCrumb {
+    name: string,
+    path: string,
+}
+
+export struct FileAction {
+    id: string,
+    label: string,
+    detail: string,
+    // default / danger / accent
+    tone: string,
+    enabled: bool,
+}
+
+export struct FilePropRow {
+    label: string,
+    value: string,
+    mono: bool,
+}
+
+// 预览文本绘制段（同终端 TermSpan 思路：Rust 只发可见窗口）
+export struct FileRun {
+    row: int,
+    col: int,
+    width: int,
+    text: string,
+    fg: color,
+    bg: color,
+    bold: bool,
+    // 0 无高亮 / 1 查找命中 / 2 当前命中
+    highlight: int,
+}
+
+export struct FileHexRow {
+    offset: string,
+    hex: string,
+    ascii: string,
+}
+
+export global FilesApp {
+    in-out property <bool> visible: false;
+    in-out property <bool> loading: false;
+    in-out property <string> error: "";
+    in-out property <string> cwd: "/";
+    in-out property <string> cwd-name: "根目录";
+    in-out property <string> summary: "";
+    in-out property <[FileRow]> entries: [];
+    // 排序/过滤
+    in-out property <string> sort-key: "name";
+    in-out property <bool> sort-desc: false;
+    in-out property <bool> show-hidden: false;
+    // 选择
+    in-out property <bool> selection-mode: false;
+    in-out property <int> sel-count: 0;
+    in-out property <bool> sel-has-dir: false;
+    in-out property <bool> sel-all: false;
+    // 剪贴板
+    in-out property <string> clip-mode: "";
+    in-out property <string> clip-label: "";
+    in-out property <bool> clip-active: false;
+    // toast
+    in-out property <string> toast: "";
+    in-out property <bool> toast-error: false;
+    // 长任务
+    in-out property <bool> busy: false;
+    in-out property <string> busy-text: "";
+    in-out property <bool> busy-cancel: false;
+    // 底部面板（"" 关闭）
+    in-out property <string> sheet: "";
+    in-out property <string> sheet-title: "";
+    in-out property <[FileAction]> sheet-actions: [];
+    in-out property <string> sheet-entry-name: "";
+    in-out property <string> sheet-entry-path: "";
+    in-out property <string> sheet-entry-meta: "";
+    in-out property <[FilePropRow]> props: [];
+    in-out property <string> confirm-title: "";
+    in-out property <string> confirm-body: "";
+    in-out property <string> confirm-label: "确定";
+    in-out property <bool> confirm-danger: true;
+    // 解压面板
+    in-out property <bool> extract-new-dir: true;
+    in-out property <bool> extract-overwrite: false;
+    in-out property <string> extract-dest: "";
+    in-out property <string> extract-note: "";
+    // 位置/路径
+    in-out property <[FilePlace]> places: [];
+    in-out property <[FileCrumb]> crumbs: [];
+    // 输入页（新建/重命名/前往路径/压缩命名/查找）
+    in-out property <bool> input-visible: false;
+    in-out property <string> input-title: "";
+    in-out property <string> input-hint: "";
+    in-out property <string> input-value: "";
+    in-out property <string> input-note: "";
+    in-out property <string> input-error: "";
+    in-out property <string> input-confirm-label: "确定";
+    in-out property <bool> input-valid: false;
+    in-out property <int> input-focus-seq: 0;
+    in-out property <int> input-sel-start: 0;
+    in-out property <int> input-sel-end: 0;
+    // 搜索页
+    in-out property <bool> search-visible: false;
+    in-out property <bool> search-recursive: false;
+    in-out property <bool> search-scanning: false;
+    in-out property <string> search-status: "";
+    in-out property <string> search-query: "";
+    in-out property <[FileRow]> search-results: [];
+    in-out property <int> search-focus-seq: 0;
+
+    callback open();
+    callback close();
+    callback refresh();
+    callback back();
+    callback entry-clicked(string);
+    callback entry-menu(string);
+    callback row-pressed(string);
+    callback row-released();
+    callback enter-selection();
+    callback exit-selection();
+    callback select-all();
+    callback selection-copy();
+    callback selection-cut();
+    callback selection-delete();
+    callback selection-more();
+    callback paste-clipboard();
+    callback clear-clipboard();
+    callback open-sheet(string);
+    callback close-sheet();
+    callback pick-sort(string);
+    callback toggle-sort-order();
+    callback toggle-hidden();
+    callback open-place(string);
+    callback run-action(string);
+    callback confirm-cancel();
+    callback confirm-ok();
+    callback dismiss-toast();
+    callback cancel-busy();
+    callback input-changed(string);
+    callback input-cancel();
+    callback input-confirm();
+    callback open-search();
+    callback search-changed(string);
+    callback search-close();
+    callback search-result-clicked(string);
+    callback search-result-menu(string);
+    callback toggle-search-scope();
+    callback search-submit();
+    callback toggle-extract-newdir();
+    callback toggle-extract-overwrite();
+}
+
+// ── 文件预览 / 编辑器（覆盖在浏览层上）──
+export global FilePreview {
+    in-out property <bool> visible: false;
+    in-out property <string> name: "";
+    in-out property <string> path: "";
+    in-out property <string> subtitle: "";
+    // text / image / hex / info
+    in-out property <string> kind: "info";
+    in-out property <bool> loading: false;
+    in-out property <string> error: "";
+    // 文本
+    in-out property <[FileRun]> runs: [];
+    in-out property <int> cols: 60;
+    in-out property <string> scroll-info: "";
+    in-out property <string> text-note: "";
+    in-out property <bool> can-edit: false;
+    in-out property <string> syntax-name: "纯文本";
+    in-out property <bool> highlight: true;
+    in-out property <bool> is-markdown: false;
+    in-out property <bool> markdown-view: false;
+    in-out property <bool> can-load-more: false;
+    // 查找
+    in-out property <bool> find-active: false;
+    in-out property <string> find-query: "";
+    in-out property <string> find-info: "";
+    // 图片
+    in-out property <image> image;
+    in-out property <float> zoom: 1.0;
+    in-out property <length> image-w: 100px;
+    in-out property <length> image-h: 100px;
+    in-out property <string> image-info: "";
+    in-out property <int> image-index: 0;
+    in-out property <int> image-total: 0;
+    // 十六进制
+    in-out property <[FileHexRow]> hex-rows: [];
+    in-out property <string> hex-info: "";
+    in-out property <int> hex-page: 0;
+    in-out property <int> hex-pages: 0;
+    // 信息卡
+    in-out property <[FilePropRow]> info: [];
+    in-out property <string> info-note: "";
+    // 编辑器
+    in-out property <bool> edit-visible: false;
+    in-out property <string> edit-text: "";
+    in-out property <string> edit-title: "";
+    in-out property <string> edit-note: "";
+    in-out property <bool> edit-dirty: false;
+    in-out property <bool> edit-busy: false;
+    in-out property <string> edit-error: "";
+    in-out property <bool> edit-kb: true;
+    in-out property <int> edit-focus-seq: 0;
+
+    callback close();
+    callback action(string);
+    callback scroll(int);
+    callback scroll-top();
+    callback viewport-cols(int);
+    callback viewport-rows(int);
+    callback find-prev();
+    callback find-next();
+    callback find-close();
+    callback hex-first();
+    callback hex-prev();
+    callback hex-next();
+    callback hex-last();
+    callback image-prev();
+    callback image-next();
+    callback zoom-in();
+    callback zoom-out();
+    callback zoom-fit();
+    callback edit-changed(string);
+}

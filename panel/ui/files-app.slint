@@ -1,0 +1,2368 @@
+// 文件管理 App（抽屉里的第三个 App）：全屏覆盖层。
+//
+// 布局（540×1170 固定竖屏）：
+//   · 浏览：顶栏 0–96（返回/标题/选择）· 路径栏 100–144（点开位置面板）·
+//     列表 150–1086（行高 68）· 底栏 1086–1170（新建/排序/选择/刷新 或 复制/移动/删除/更多）
+//   · 选择/长按长按进入多选；剪贴板条压在底栏上方 48px
+//   · 输入页/搜索页/编辑器底部公共键盘 765–1170（input 变体 405px）
+//   · 预览（files-preview.slint）覆盖全屏；编辑器含多行原生 TextInput
+// 视觉沿用「台面仪表」：方角、发丝线、主墨，危险操作用 error 色且置底。
+import { Theme } from "theme.slint";
+import { FilesApp, FilePreview } from "data.slint";
+import { Keyboard } from "keyboard.slint";
+import { FilePreviewView } from "files-preview.slint";
+import { ListView } from "std-widgets.slint";
+
+// ── 通用按钮 ──
+component BarBtn inherits Rectangle {
+    in property <string> label;
+    in property <bool> enabled: true;
+    in property <bool> danger: false;
+    in property <bool> strong: false;
+    in property <bool> active: false;
+    callback pick();
+
+    height: 56px;
+    border-radius: 4px;
+    background: root.active
+        ? Theme.emphasis.with-alpha(0.14)
+        : (root.strong
+            ? (root.danger ? Theme.error.with-alpha(0.14) : Theme.emphasis.with-alpha(0.10))
+            : Theme.card-alt);
+    border-width: 1px;
+    border-color: root.active
+        ? Theme.emphasis.with-alpha(0.62)
+        : (root.danger ? Theme.error.with-alpha(0.55) : (root.strong ? Theme.emphasis.with-alpha(0.45) : Theme.border));
+    Text {
+        x: 3px;
+        y: Theme.text-nudge;
+        width: parent.width - 6px;
+        height: 100%;
+        text: root.label;
+        font-size: 11px;
+        font-weight: 700;
+        color: root.enabled
+            ? (root.danger ? Theme.error : (root.strong || root.active ? Theme.emphasis : Theme.fg))
+            : Theme.muted;
+        font-family: Theme.font-body;
+        horizontal-alignment: TextHorizontalAlignment.center;
+        vertical-alignment: TextVerticalAlignment.center;
+        overflow: elide;
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        clicked => {
+            root.pick();
+        }
+    }
+    opacity: root.enabled ? (ta.pressed ? 0.72 : 1.0) : 0.4;
+    animate opacity {
+        duration: 120ms;
+        easing: ease-out;
+    }
+}
+
+component SheetHead inherits Rectangle {
+    in property <string> title;
+    in property <string> detail: "";
+    callback close();
+
+    width: 100%;
+    height: 64px;
+    background: transparent;
+    Rectangle {
+        x: (parent.width - 48px) / 2;
+        y: 10px;
+        width: 48px;
+        height: 3px;
+        border-radius: 1.5px;
+        background: Theme.muted.with-alpha(0.55);
+    }
+    Text {
+        x: 20px;
+        y: 28px;
+        width: parent.width - 96px;
+        height: 28px;
+        text: root.title;
+        font-size: 13px;
+        font-weight: 700;
+        color: Theme.emphasis;
+        font-family: Theme.font-body;
+        vertical-alignment: TextVerticalAlignment.center;
+        overflow: elide;
+    }
+    if root.detail != "" : Text {
+        x: 20px;
+        y: 48px;
+        width: parent.width - 96px;
+        height: 14px;
+        text: root.detail;
+        font-size: 8px;
+        color: Theme.muted;
+        font-family: Theme.font-mono;
+        vertical-alignment: TextVerticalAlignment.center;
+        overflow: elide;
+    }
+    close-ta := TouchArea {
+        x: parent.width - 58px;
+        y: 8px;
+        width: 46px;
+        height: 46px;
+        clicked => {
+            root.close();
+        }
+    }
+    Rectangle {
+        x: parent.width - 58px;
+        y: 8px;
+        width: 46px;
+        height: 46px;
+        border-radius: 4px;
+        background: Theme.card;
+        border-width: 1px;
+        border-color: close-ta.pressed ? Theme.emphasis.with-alpha(0.6) : Theme.border;
+        Text {
+            x: 0px;
+            y: Theme.text-nudge;
+            width: 100%;
+            height: 100%;
+            text: "×";
+            font-size: 14px;
+            color: Theme.emphasis;
+            horizontal-alignment: TextHorizontalAlignment.center;
+            vertical-alignment: TextVerticalAlignment.center;
+        }
+    }
+}
+
+component ActionRow inherits Rectangle {
+    in property <string> label;
+    in property <string> detail: "";
+    in property <string> tone: "default";
+    in property <bool> enabled: true;
+    in property <bool> checked: false;
+    callback pick();
+
+    height: 60px;
+    background: ta.pressed && root.enabled ? Theme.track.with-alpha(0.7) : transparent;
+
+    Text {
+        x: 20px;
+        y: 8px;
+        width: parent.width - 92px;
+        height: 24px;
+        text: root.label;
+        font-size: 13px;
+        font-weight: 600;
+        color: root.enabled
+            ? (root.tone == "danger" ? Theme.error : (root.tone == "accent" ? Theme.accent : Theme.emphasis))
+            : Theme.muted;
+        font-family: Theme.font-body;
+        vertical-alignment: TextVerticalAlignment.center;
+        overflow: elide;
+    }
+    if root.detail != "" : Text {
+        x: 20px;
+        y: 33px;
+        width: parent.width - 92px;
+        height: 17px;
+        text: root.detail;
+        font-size: 8.5px;
+        color: Theme.muted;
+        font-family: Theme.font-mono;
+        vertical-alignment: TextVerticalAlignment.center;
+        overflow: elide;
+    }
+    if root.checked : Text {
+        x: parent.width - 64px;
+        y: 0px;
+        width: 48px;
+        height: 100%;
+        text: "✓";
+        font-size: 16px;
+        font-weight: 700;
+        color: Theme.accent;
+        horizontal-alignment: TextHorizontalAlignment.center;
+        vertical-alignment: TextVerticalAlignment.center;
+    }
+    Rectangle {
+        x: 20px;
+        y: 59px;
+        width: parent.width - 40px;
+        height: 1px;
+        background: Theme.border.with-alpha(0.55);
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        clicked => {
+            root.pick();
+        }
+    }
+    opacity: root.enabled ? 1.0 : 0.55;
+}
+
+component SquareCheck inherits Rectangle {
+    in property <bool> checked: false;
+    width: 24px;
+    height: 24px;
+    border-radius: 4px;
+    background: root.checked ? Theme.emphasis : transparent;
+    border-width: 1.5px;
+    border-color: root.checked ? Theme.emphasis : Theme.border;
+    if root.checked : Text {
+        x: 0px;
+        y: Theme.text-nudge;
+        width: 100%;
+        height: 100%;
+        text: "✓";
+        font-size: 14px;
+        font-weight: 700;
+        color: Theme.bg;
+        horizontal-alignment: TextHorizontalAlignment.center;
+        vertical-alignment: TextVerticalAlignment.center;
+    }
+}
+
+// ── 列表行 ──
+component FileRowView inherits Rectangle {
+    in property <string> name;
+    in property <string> fpath;
+    in property <bool> is-dir;
+    in property <bool> is-symlink;
+    in property <string> kind;
+    in property <string> ext;
+    in property <string> meta;
+    in property <bool> selected;
+    in property <bool> has-thumb;
+    in property <image> thumb;
+    in property <bool> selection-mode;
+    callback pick();
+    callback menu();
+    callback press();
+    callback release();
+
+    width: 100%;
+    height: 68px;
+    background: root.selected
+        ? Theme.track
+        : (row-ta.pressed && !root.selection-mode ? Theme.card-alt : transparent);
+
+    if root.selected : Rectangle {
+        x: 0px;
+        y: 14px;
+        width: 3px;
+        height: 40px;
+        background: Theme.emphasis;
+    }
+
+    // 图标 / 缩略图
+    if root.has-thumb && !root.is-dir : Rectangle {
+        x: 12px;
+        y: 14px;
+        width: 40px;
+        height: 40px;
+        border-radius: 3px;
+        clip: true;
+        background: Theme.card-alt;
+        Image {
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 100%;
+            source: root.thumb;
+            image-fit: cover;
+        }
+    }
+    if !(root.has-thumb && !root.is-dir) : Rectangle {
+        x: 12px;
+        y: 14px;
+        width: 40px;
+        height: 40px;
+        border-radius: 4px;
+        background: Theme.card-alt;
+        border-width: 1px;
+        border-color: Theme.border;
+
+        if root.is-dir : Rectangle {
+            x: 6px;
+            y: 8px;
+            width: 13px;
+            height: 6px;
+            border-radius: 1px;
+            background: Theme.emphasis.with-alpha(0.30);
+        }
+        if root.is-dir : Rectangle {
+            x: 6px;
+            y: 12px;
+            width: 28px;
+            height: 20px;
+            border-radius: 2px;
+            background: Theme.card;
+            border-width: 1.5px;
+            border-color: Theme.emphasis.with-alpha(0.75);
+        }
+        if !root.is-dir : Rectangle {
+            x: 9px;
+            y: 7px;
+            width: 22px;
+            height: 27px;
+            border-radius: 2px;
+            border-width: 1px;
+            border-color: Theme.border;
+            background: transparent;
+        }
+        if !root.is-dir : Text {
+            x: 4px;
+            y: Theme.text-nudge;
+            width: 32px;
+            height: 100%;
+            text: root.ext;
+            font-size: 7.5px;
+            font-weight: 700;
+            letter-spacing: -0.2px;
+            color: Theme.fg;
+            font-family: Theme.font-mono;
+            horizontal-alignment: TextHorizontalAlignment.center;
+            vertical-alignment: TextVerticalAlignment.center;
+            overflow: elide;
+        }
+        if root.is-symlink : Text {
+            x: 24px;
+            y: 2px;
+            width: 14px;
+            height: 14px;
+            text: "↗";
+            font-size: 10px;
+            color: Theme.accent;
+            font-family: Theme.font-mono;
+            horizontal-alignment: TextHorizontalAlignment.center;
+            vertical-alignment: TextVerticalAlignment.center;
+        }
+    }
+
+    Text {
+        x: 62px;
+        y: 11px;
+        width: parent.width - 62px - (root.selection-mode ? 66px : 104px);
+        height: 24px;
+        text: root.name;
+        font-size: 13px;
+        font-weight: 600;
+        color: Theme.emphasis;
+        font-family: Theme.font-body;
+        vertical-alignment: TextVerticalAlignment.center;
+        overflow: elide;
+    }
+    Text {
+        x: 62px;
+        y: 35px;
+        width: parent.width - 62px - (root.selection-mode ? 66px : 104px);
+        height: 18px;
+        text: root.meta;
+        font-size: 9px;
+        color: Theme.muted;
+        font-family: Theme.font-mono;
+        vertical-alignment: TextVerticalAlignment.center;
+        overflow: elide;
+    }
+
+    if root.selection-mode : Rectangle {
+        x: parent.width - 46px;
+        y: 21px;
+        width: 26px;
+        height: 26px;
+        border-radius: 4px;
+        background: root.selected ? Theme.emphasis : transparent;
+        border-width: 1.5px;
+        border-color: root.selected ? Theme.emphasis : Theme.border;
+        if root.selected : Text {
+            x: 0px;
+            y: Theme.text-nudge;
+            width: 100%;
+            height: 100%;
+            text: "✓";
+            font-size: 15px;
+            font-weight: 700;
+            color: Theme.bg;
+            horizontal-alignment: TextHorizontalAlignment.center;
+            vertical-alignment: TextVerticalAlignment.center;
+        }
+    }
+
+    row-ta := TouchArea {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: 100%;
+        clicked => {
+            root.pick();
+        }
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) {
+                root.press();
+            } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+                root.release();
+            }
+        }
+    }
+
+    if !root.selection-mode : Rectangle {
+        x: parent.width - 52px;
+        y: 0px;
+        width: 52px;
+        height: 68px;
+        background: menu-ta.pressed ? Theme.card-alt : transparent;
+        Text {
+            x: 0px;
+            y: Theme.text-nudge;
+            width: 100%;
+            height: 100%;
+            text: "⋯";
+            font-size: 19px;
+            color: menu-ta.pressed ? Theme.emphasis : Theme.muted;
+            horizontal-alignment: TextHorizontalAlignment.center;
+            vertical-alignment: TextVerticalAlignment.center;
+        }
+        menu-ta := TouchArea {
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 100%;
+            clicked => {
+                root.menu();
+            }
+        }
+    }
+
+    Rectangle {
+        x: 62px;
+        y: 67px;
+        width: parent.width - 62px;
+        height: 1px;
+        background: Theme.border.with-alpha(0.55);
+    }
+}
+
+component GhostBtn inherits Rectangle {
+    in property <string> label;
+    in property <bool> enabled: true;
+    in property <color> tint: Theme.emphasis;
+    callback pick();
+    height: 46px;
+    border-radius: 4px;
+    background: Theme.card;
+    border-width: 1px;
+    border-color: root.enabled ? root.tint.with-alpha(0.55) : Theme.border;
+    Text {
+        x: 2px;
+        y: Theme.text-nudge;
+        width: parent.width - 4px;
+        height: 100%;
+        text: root.label;
+        font-size: 11px;
+        font-weight: 700;
+        color: root.enabled ? root.tint : Theme.muted;
+        font-family: Theme.font-body;
+        horizontal-alignment: TextHorizontalAlignment.center;
+        vertical-alignment: TextVerticalAlignment.center;
+        overflow: elide;
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        clicked => {
+            root.pick();
+        }
+    }
+    opacity: root.enabled ? (ta.pressed ? 0.72 : 1.0) : 0.42;
+}
+
+export component FilesAppView inherits Rectangle {
+    in property <float> presence: 1.0;
+
+    width: 100%;
+    height: 100%;
+    background: Theme.bg;
+    opacity: root.presence;
+
+    property <bool> browse-visible: !FilePreview.visible && !FilesApp.input-visible && !FilesApp.search-visible;
+    property <bool> kb-visible: FilesApp.input-visible || FilesApp.search-visible
+        || (FilePreview.edit-visible && FilePreview.edit-kb);
+    property <bool> clip-on: FilesApp.clip-active && !FilesApp.selection-mode && root.browse-visible;
+    property <length> browse-list-h: 1086px - 150px - (root.clip-on ? 48px : 0px);
+
+    // ═══════════ 1. 浏览页 ═══════════
+    if root.browse-visible : Rectangle {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+
+        // ── 顶栏 0–96 ──
+        Rectangle {
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 96px;
+            background: Theme.card;
+        }
+        Rectangle {
+            x: 0px;
+            y: 95px;
+            width: 100%;
+            height: 1px;
+            background: Theme.border;
+        }
+        browse-back-ta := TouchArea {
+            x: 16px;
+            y: 20px;
+            width: 46px;
+            height: 46px;
+            clicked => {
+                if (FilesApp.selection-mode) {
+                    FilesApp.exit-selection();
+                } else {
+                    FilesApp.back();
+                }
+            }
+        }
+        Rectangle {
+            x: 16px;
+            y: 20px;
+            width: 46px;
+            height: 46px;
+            border-radius: 4px;
+            background: Theme.card-alt;
+            border-width: 1px;
+            border-color: browse-back-ta.pressed ? Theme.emphasis.with-alpha(0.6) : Theme.border;
+            Text {
+                x: 0px;
+                y: Theme.text-nudge;
+                width: 100%;
+                height: 100%;
+                text: FilesApp.selection-mode ? "×" : "‹";
+                font-size: FilesApp.selection-mode ? 16px : 28px;
+                color: Theme.emphasis;
+                horizontal-alignment: TextHorizontalAlignment.center;
+                vertical-alignment: TextVerticalAlignment.center;
+            }
+        }
+        Text {
+            x: 78px;
+            y: 15px;
+            width: parent.width - 78px - 108px;
+            height: 32px;
+            text: FilesApp.selection-mode ? ("已选 " + FilesApp.sel-count + " 项") : FilesApp.cwd-name;
+            font-size: 20px;
+            font-weight: 700;
+            color: Theme.emphasis;
+            font-family: Theme.font-body;
+            vertical-alignment: TextVerticalAlignment.center;
+            overflow: elide;
+        }
+        Text {
+            x: 78px;
+            y: 49px;
+            width: parent.width - 78px - 108px;
+            height: 18px;
+            text: FilesApp.selection-mode ? "SELECTION · 勾选后使用底栏操作" : FilesApp.summary;
+            font-size: 8px;
+            letter-spacing: 0.6px;
+            color: Theme.muted;
+            font-family: Theme.font-mono;
+            vertical-alignment: TextVerticalAlignment.center;
+            overflow: elide;
+        }
+        if !FilesApp.selection-mode : BarBtn {
+            x: 436px;
+            y: 26px;
+            width: 88px;
+            height: 44px;
+            label: "选择";
+            enabled: FilesApp.entries.length > 0;
+            strong: true;
+            pick => {
+                FilesApp.enter-selection();
+            }
+        }
+        if FilesApp.selection-mode : BarBtn {
+            x: 436px;
+            y: 26px;
+            width: 88px;
+            height: 44px;
+            label: FilesApp.sel-all ? "取消全选" : "全选";
+            strong: true;
+            pick => {
+                FilesApp.select-all();
+            }
+        }
+
+        // ── 路径栏 100–144：点开位置与路径面板 ──
+        path-ta := TouchArea {
+            x: 16px;
+            y: 100px;
+            width: 508px;
+            height: 44px;
+            clicked => {
+                FilesApp.open-sheet("places");
+            }
+        }
+        Rectangle {
+            x: 16px;
+            y: 100px;
+            width: 508px;
+            height: 44px;
+            border-radius: 4px;
+            background: path-ta.pressed ? Theme.track : Theme.card-alt;
+            border-width: 1px;
+            border-color: path-ta.pressed ? Theme.emphasis.with-alpha(0.45) : Theme.border;
+            Text {
+                x: 14px;
+                y: Theme.text-nudge;
+                width: parent.width - 108px;
+                height: 100%;
+                text: FilesApp.cwd;
+                font-size: 10.5px;
+                color: Theme.fg;
+                font-family: Theme.font-mono;
+                vertical-alignment: TextVerticalAlignment.center;
+                overflow: elide;
+            }
+            Text {
+                x: parent.width - 90px;
+                y: Theme.text-nudge;
+                width: 76px;
+                height: 100%;
+                text: "位置 ▾";
+                font-size: 9.5px;
+                font-weight: 700;
+                color: Theme.accent;
+                font-family: Theme.font-body;
+                horizontal-alignment: TextHorizontalAlignment.right;
+                vertical-alignment: TextVerticalAlignment.center;
+            }
+        }
+
+        // ── 列表区域 ──
+        ListView {
+            x: 16px;
+            y: 150px;
+            width: 508px;
+            height: root.browse-list-h;
+            for e in FilesApp.entries : FileRowView {
+                name: e.name;
+                fpath: e.path;
+                is-dir: e.is-dir;
+                is-symlink: e.is-symlink;
+                kind: e.kind;
+                ext: e.ext;
+                meta: e.meta;
+                selected: e.selected;
+                has-thumb: e.has-thumb;
+                thumb: e.thumb;
+                selection-mode: FilesApp.selection-mode;
+                pick => {
+                    FilesApp.entry-clicked(e.path);
+                }
+                menu => {
+                    FilesApp.entry-menu(e.path);
+                }
+                press => {
+                    FilesApp.row-pressed(e.path);
+                }
+                release => {
+                    FilesApp.row-released();
+                }
+            }
+        }
+
+        // 加载 / 错误 / 空态
+        if FilesApp.loading && FilesApp.entries.length == 0 : Text {
+            x: 16px;
+            y: 520px;
+            width: 508px;
+            height: 30px;
+            text: "正在读取…";
+            font-size: 11px;
+            color: Theme.muted;
+            font-family: Theme.font-body;
+            horizontal-alignment: TextHorizontalAlignment.center;
+            vertical-alignment: TextVerticalAlignment.center;
+        }
+        if !FilesApp.loading && FilesApp.error != "" : Rectangle {
+            x: 16px;
+            y: 380px;
+            width: 508px;
+            height: 240px;
+            background: Theme.card;
+            border-width: 1px;
+            border-color: Theme.error.with-alpha(0.4);
+            Text {
+                x: 20px;
+                y: 22px;
+                width: parent.width - 40px;
+                height: 24px;
+                text: "无法读取此文件夹";
+                font-size: 14px;
+                font-weight: 700;
+                color: Theme.error;
+                font-family: Theme.font-body;
+                vertical-alignment: TextVerticalAlignment.center;
+            }
+            Text {
+                x: 20px;
+                y: 52px;
+                width: parent.width - 40px;
+                height: 20px;
+                text: FilesApp.cwd;
+                font-size: 9px;
+                color: Theme.muted;
+                font-family: Theme.font-mono;
+                vertical-alignment: TextVerticalAlignment.center;
+                overflow: elide;
+            }
+            Text {
+                x: 20px;
+                y: 84px;
+                width: parent.width - 40px;
+                height: 80px;
+                text: FilesApp.error;
+                font-size: 10px;
+                color: Theme.fg;
+                font-family: Theme.font-body;
+                wrap: word-wrap;
+                vertical-alignment: TextVerticalAlignment.top;
+            }
+            GhostBtn {
+                x: 20px;
+                y: 176px;
+                width: 140px;
+                height: 46px;
+                label: "重试";
+                pick => {
+                    FilesApp.refresh();
+                }
+            }
+        }
+        if !FilesApp.loading && FilesApp.error == "" && FilesApp.entries.length == 0 : Rectangle {
+            x: 16px;
+            y: 420px;
+            width: 508px;
+            height: 190px;
+            background: transparent;
+            Text {
+                x: 0px;
+                y: 0px;
+                width: 100%;
+                height: 32px;
+                text: "此文件夹为空";
+                font-size: 15px;
+                font-weight: 700;
+                color: Theme.muted;
+                font-family: Theme.font-body;
+                horizontal-alignment: TextHorizontalAlignment.center;
+                vertical-alignment: TextVerticalAlignment.center;
+            }
+            Text {
+                x: 30px;
+                y: 38px;
+                width: parent.width - 60px;
+                height: 40px;
+                text: "点下方「新建」创建文件夹或文件；\n或点上方路径切换位置。";
+                font-size: 10px;
+                color: Theme.muted;
+                font-family: Theme.font-body;
+                horizontal-alignment: TextHorizontalAlignment.center;
+                wrap: word-wrap;
+            }
+        }
+
+        // ── 剪贴板条（底栏上方 48px）──
+        if root.clip-on : Rectangle {
+            x: 0px;
+            y: 1038px;
+            width: 100%;
+            height: 48px;
+            background: Theme.card-alt;
+            Rectangle {
+                x: 0px;
+                y: 0px;
+                width: 100%;
+                height: 1px;
+                background: Theme.border;
+            }
+            Text {
+                x: 16px;
+                y: Theme.text-nudge;
+                width: 320px;
+                height: 100%;
+                text: FilesApp.clip-label;
+                font-size: 10px;
+                font-weight: 600;
+                color: Theme.fg;
+                font-family: Theme.font-body;
+                vertical-alignment: TextVerticalAlignment.center;
+                overflow: elide;
+            }
+            GhostBtn {
+                x: 356px;
+                y: 6px;
+                width: 104px;
+                height: 36px;
+                label: "粘贴到此";
+                tint: Theme.accent;
+                pick => {
+                    FilesApp.paste-clipboard();
+                }
+            }
+            GhostBtn {
+                x: 466px;
+                y: 6px;
+                width: 58px;
+                height: 36px;
+                label: "取消";
+                pick => {
+                    FilesApp.clear-clipboard();
+                }
+            }
+        }
+
+        // ── 底栏 1086–1170 ──
+        Rectangle {
+            x: 0px;
+            y: 1086px;
+            width: 100%;
+            height: 84px;
+            background: Theme.card;
+            Rectangle {
+                x: 0px;
+                y: 0px;
+                width: 100%;
+                height: 1px;
+                background: Theme.border;
+            }
+            if !FilesApp.selection-mode : Rectangle {
+                x: 0px;
+                y: 0px;
+                width: 100%;
+                height: 100%;
+                BarBtn {
+                    x: 16px;
+                    y: 14px;
+                    width: 121px;
+                    height: 56px;
+                    label: "＋ 新建";
+                    enabled: !FilesApp.loading && !FilesApp.busy;
+                    pick => {
+                        FilesApp.open-sheet("new");
+                    }
+                }
+                BarBtn {
+                    x: 145px;
+                    y: 14px;
+                    width: 121px;
+                    height: 56px;
+                    label: "排序";
+                    pick => {
+                        FilesApp.open-sheet("sort");
+                    }
+                }
+                BarBtn {
+                    x: 274px;
+                    y: 14px;
+                    width: 121px;
+                    height: 56px;
+                    label: "选择";
+                    enabled: FilesApp.entries.length > 0 && !FilesApp.loading;
+                    pick => {
+                        FilesApp.enter-selection();
+                    }
+                }
+                BarBtn {
+                    x: 403px;
+                    y: 14px;
+                    width: 121px;
+                    height: 56px;
+                    label: FilesApp.loading ? "刷新中" : "刷新";
+                    enabled: !FilesApp.loading && !FilesApp.busy;
+                    pick => {
+                        FilesApp.refresh();
+                    }
+                }
+            }
+            if FilesApp.selection-mode : Rectangle {
+                x: 0px;
+                y: 0px;
+                width: 100%;
+                height: 100%;
+                BarBtn {
+                    x: 16px;
+                    y: 14px;
+                    width: 121px;
+                    height: 56px;
+                    label: "复制";
+                    enabled: FilesApp.sel-count > 0;
+                    pick => {
+                        FilesApp.selection-copy();
+                    }
+                }
+                BarBtn {
+                    x: 145px;
+                    y: 14px;
+                    width: 121px;
+                    height: 56px;
+                    label: "移动";
+                    enabled: FilesApp.sel-count > 0;
+                    pick => {
+                        FilesApp.selection-cut();
+                    }
+                }
+                BarBtn {
+                    x: 274px;
+                    y: 14px;
+                    width: 121px;
+                    height: 56px;
+                    label: "删除";
+                    enabled: FilesApp.sel-count > 0;
+                    danger: true;
+                    pick => {
+                        FilesApp.selection-delete();
+                    }
+                }
+                BarBtn {
+                    x: 403px;
+                    y: 14px;
+                    width: 121px;
+                    height: 56px;
+                    label: "更多";
+                    enabled: FilesApp.sel-count > 0;
+                    pick => {
+                        FilesApp.selection-more();
+                    }
+                }
+            }
+        }
+    }
+
+    // ═══════════ 2. 预览 / 编辑器 ═══════════
+    if FilePreview.visible : FilePreviewView {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+    }
+
+    // ═══════════ 3. 搜索页 ═══════════
+    if FilesApp.search-visible : Rectangle {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        background: Theme.bg;
+
+        Rectangle {
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 96px;
+            background: Theme.card;
+        }
+        Rectangle {
+            x: 0px;
+            y: 95px;
+            width: 100%;
+            height: 1px;
+            background: Theme.border;
+        }
+        search-back-ta := TouchArea {
+            x: 16px;
+            y: 20px;
+            width: 46px;
+            height: 46px;
+            clicked => {
+                FilesApp.search-close();
+            }
+        }
+        Rectangle {
+            x: 16px;
+            y: 20px;
+            width: 46px;
+            height: 46px;
+            border-radius: 4px;
+            background: Theme.card-alt;
+            border-width: 1px;
+            border-color: search-back-ta.pressed ? Theme.emphasis.with-alpha(0.6) : Theme.border;
+            Text {
+                x: 0px;
+                y: Theme.text-nudge;
+                width: 100%;
+                height: 100%;
+                text: "‹";
+                font-size: 28px;
+                color: Theme.emphasis;
+                horizontal-alignment: TextHorizontalAlignment.center;
+                vertical-alignment: TextVerticalAlignment.center;
+            }
+        }
+        Text {
+            x: 78px;
+            y: 16px;
+            width: 300px;
+            height: 30px;
+            text: "搜索文件";
+            font-size: 20px;
+            font-weight: 700;
+            color: Theme.emphasis;
+            font-family: Theme.font-body;
+            vertical-alignment: TextVerticalAlignment.center;
+        }
+        Text {
+            x: 78px;
+            y: 49px;
+            width: 320px;
+            height: 18px;
+            text: "SEARCH · 文件名包含关键词";
+            font-size: 8px;
+            letter-spacing: 0.8px;
+            color: Theme.muted;
+            font-family: Theme.font-mono;
+            vertical-alignment: TextVerticalAlignment.center;
+            overflow: elide;
+        }
+
+        // 搜索输入框
+        Rectangle {
+            x: 16px;
+            y: 104px;
+            width: 508px;
+            height: 56px;
+            border-radius: 4px;
+            background: Theme.card-alt;
+            border-width: 1px;
+            border-color: search-input.has-focus ? Theme.accent.with-alpha(0.65) : Theme.border;
+            Text {
+                x: 14px;
+                y: 0px;
+                width: 26px;
+                height: 100%;
+                text: "搜";
+                font-size: 11px;
+                color: Theme.muted;
+                font-weight: 700;
+                font-family: Theme.font-body;
+                horizontal-alignment: TextHorizontalAlignment.center;
+                vertical-alignment: TextVerticalAlignment.center;
+            }
+            if FilesApp.search-query == "" : Text {
+                x: 44px;
+                y: Theme.text-nudge;
+                width: 380px;
+                height: 100%;
+                text: "输入文件名关键词…";
+                font-size: 12px;
+                color: Theme.muted;
+                font-family: Theme.font-body;
+                vertical-alignment: TextVerticalAlignment.center;
+            }
+            search-input := TextInput {
+                x: 44px;
+                y: 0px;
+                width: 400px;
+                height: 56px;
+                text: FilesApp.search-query;
+                single-line: true;
+                font-family: Theme.font-mono;
+                font-size: 13px;
+                color: Theme.emphasis;
+                selection-background-color: Theme.accent.with-alpha(0.35);
+                selection-foreground-color: Theme.emphasis;
+                text-cursor-width: 2px;
+                property <int> search-focus: FilesApp.search-focus-seq;
+                accessible-role: text-input;
+                accessible-label: "搜索关键词";
+                init => {
+                    self.focus();
+                }
+                changed search-focus => {
+                    self.focus();
+                }
+                edited => {
+                    FilesApp.search-changed(self.text);
+                }
+            }
+            if FilesApp.search-query != "" : Rectangle {
+                x: 456px;
+                y: 4px;
+                width: 48px;
+                height: 48px;
+                background: clear-ta.pressed ? Theme.track : transparent;
+                Text {
+                    x: 0px;
+                    y: Theme.text-nudge;
+                    width: 100%;
+                    height: 100%;
+                    text: "×";
+                    font-size: 13px;
+                    color: Theme.muted;
+                    horizontal-alignment: TextHorizontalAlignment.center;
+                    vertical-alignment: TextVerticalAlignment.center;
+                }
+                clear-ta := TouchArea {
+                    x: 0px;
+                    y: 0px;
+                    width: 100%;
+                    height: 100%;
+                    clicked => {
+                        FilesApp.search-changed("");
+                    }
+                }
+            }
+        }
+
+        // 范围切换
+        seg-cur-ta := TouchArea {
+            x: 16px;
+            y: 168px;
+            width: 150px;
+            height: 42px;
+            clicked => {
+                if (FilesApp.search-recursive) {
+                    FilesApp.toggle-search-scope();
+                }
+            }
+        }
+        Rectangle {
+            x: 16px;
+            y: 168px;
+            width: 150px;
+            height: 42px;
+            border-radius: 4px;
+            background: !FilesApp.search-recursive ? Theme.emphasis.with-alpha(0.14) : Theme.card-alt;
+            border-width: 1px;
+            border-color: !FilesApp.search-recursive ? Theme.emphasis.with-alpha(0.6) : Theme.border;
+            Text {
+                x: 0px;
+                y: Theme.text-nudge;
+                width: 100%;
+                height: 100%;
+                text: "当前目录";
+                font-size: 10.5px;
+                font-weight: 700;
+                color: !FilesApp.search-recursive ? Theme.emphasis : Theme.muted;
+                font-family: Theme.font-body;
+                horizontal-alignment: TextHorizontalAlignment.center;
+                vertical-alignment: TextVerticalAlignment.center;
+            }
+        }
+        seg-rec-ta := TouchArea {
+            x: 174px;
+            y: 168px;
+            width: 150px;
+            height: 42px;
+            clicked => {
+                if (!FilesApp.search-recursive) {
+                    FilesApp.toggle-search-scope();
+                }
+            }
+        }
+        Rectangle {
+            x: 174px;
+            y: 168px;
+            width: 150px;
+            height: 42px;
+            border-radius: 4px;
+            background: FilesApp.search-recursive ? Theme.emphasis.with-alpha(0.14) : Theme.card-alt;
+            border-width: 1px;
+            border-color: FilesApp.search-recursive ? Theme.emphasis.with-alpha(0.6) : Theme.border;
+            Text {
+                x: 0px;
+                y: Theme.text-nudge;
+                width: 100%;
+                height: 100%;
+                text: "含子目录";
+                font-size: 10.5px;
+                font-weight: 700;
+                color: FilesApp.search-recursive ? Theme.emphasis : Theme.muted;
+                font-family: Theme.font-body;
+                horizontal-alignment: TextHorizontalAlignment.center;
+                vertical-alignment: TextVerticalAlignment.center;
+            }
+        }
+        Text {
+            x: 336px;
+            y: 168px;
+            width: 188px;
+            height: 42px;
+            text: FilesApp.search-status;
+            font-size: 8.5px;
+            color: Theme.muted;
+            font-family: Theme.font-mono;
+            horizontal-alignment: TextHorizontalAlignment.right;
+            vertical-alignment: TextVerticalAlignment.center;
+            overflow: elide;
+        }
+
+        // 结果列表（到键盘上沿 765）
+        if FilesApp.search-results.length > 0 : ListView {
+            x: 16px;
+            y: 220px;
+            width: 508px;
+            height: 535px;
+            for r in FilesApp.search-results : FileRowView {
+                name: r.name;
+                fpath: r.path;
+                is-dir: r.is-dir;
+                is-symlink: r.is-symlink;
+                kind: r.kind;
+                ext: r.ext;
+                meta: r.meta;
+                selected: false;
+                has-thumb: r.has-thumb;
+                thumb: r.thumb;
+                selection-mode: false;
+                pick => {
+                    FilesApp.search-result-clicked(r.path);
+                }
+                menu => {
+                    FilesApp.search-result-menu(r.path);
+                }
+                press => {}
+                release => {}
+            }
+        }
+        if FilesApp.search-results.length == 0 : Text {
+            x: 16px;
+            y: 380px;
+            width: 508px;
+            height: 60px;
+            text: FilesApp.search-query == ""
+                ? "输入关键词搜索文件名\n点「含子目录」可递归搜索"
+                : (FilesApp.search-scanning ? "正在搜索…" : "没有匹配的文件");
+            font-size: 11px;
+            color: Theme.muted;
+            font-family: Theme.font-body;
+            horizontal-alignment: TextHorizontalAlignment.center;
+            vertical-alignment: TextVerticalAlignment.center;
+            wrap: word-wrap;
+        }
+    }
+
+    // ═══════════ 4. 输入页（新建/重命名/前往路径/压缩名/查找）═══════════
+    if FilesApp.input-visible : Rectangle {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        background: Theme.bg;
+
+        Rectangle {
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 96px;
+            background: Theme.card;
+        }
+        Rectangle {
+            x: 0px;
+            y: 95px;
+            width: 100%;
+            height: 1px;
+            background: Theme.border;
+        }
+        in-back := TouchArea {
+            x: 16px;
+            y: 20px;
+            width: 46px;
+            height: 46px;
+            clicked => {
+                FilesApp.input-cancel();
+            }
+        }
+        Rectangle {
+            x: 16px;
+            y: 20px;
+            width: 46px;
+            height: 46px;
+            border-radius: 4px;
+            background: Theme.card-alt;
+            border-width: 1px;
+            border-color: in-back.pressed ? Theme.emphasis.with-alpha(0.6) : Theme.border;
+            Text {
+                x: 0px;
+                y: Theme.text-nudge;
+                width: 100%;
+                height: 100%;
+                text: "‹";
+                font-size: 28px;
+                color: Theme.emphasis;
+                horizontal-alignment: TextHorizontalAlignment.center;
+                vertical-alignment: TextVerticalAlignment.center;
+            }
+        }
+        Text {
+            x: 78px;
+            y: 16px;
+            width: parent.width - 78px - 108px;
+            height: 30px;
+            text: FilesApp.input-title;
+            font-size: 20px;
+            font-weight: 700;
+            color: Theme.emphasis;
+            font-family: Theme.font-body;
+            vertical-alignment: TextVerticalAlignment.center;
+            overflow: elide;
+        }
+        Text {
+            x: 78px;
+            y: 49px;
+            width: parent.width - 78px - 108px;
+            height: 18px;
+            text: "INPUT · 点击下方键盘输入";
+            font-size: 8px;
+            letter-spacing: 0.8px;
+            color: Theme.muted;
+            font-family: Theme.font-mono;
+            vertical-alignment: TextVerticalAlignment.center;
+        }
+        BarBtn {
+            x: 436px;
+            y: 26px;
+            width: 88px;
+            height: 44px;
+            label: FilesApp.input-confirm-label;
+            enabled: FilesApp.input-valid;
+            strong: true;
+            pick => {
+                FilesApp.input-confirm();
+            }
+        }
+
+        if FilesApp.input-note != "" : Text {
+            x: 16px;
+            y: 108px;
+            width: 508px;
+            height: 24px;
+            text: FilesApp.input-note;
+            font-size: 9px;
+            color: Theme.muted;
+            font-family: Theme.font-mono;
+            vertical-alignment: TextVerticalAlignment.center;
+            overflow: elide;
+        }
+
+        // 输入框
+        Rectangle {
+            x: 16px;
+            y: 146px;
+            width: 508px;
+            height: 64px;
+            border-radius: 4px;
+            background: Theme.card-alt;
+            border-width: 1px;
+            border-color: FilesApp.input-error != ""
+                ? Theme.error.with-alpha(0.8)
+                : (input-field.has-focus ? Theme.accent.with-alpha(0.65) : Theme.border);
+            if FilesApp.input-value == "" : Text {
+                x: 16px;
+                y: Theme.text-nudge;
+                width: parent.width - 32px;
+                height: 100%;
+                text: FilesApp.input-hint;
+                font-size: 15px;
+                color: Theme.muted;
+                font-family: Theme.font-mono;
+                vertical-alignment: TextVerticalAlignment.center;
+                overflow: elide;
+            }
+            input-field := TextInput {
+                x: 16px;
+                y: 0px;
+                width: 476px;
+                height: 64px;
+                text: FilesApp.input-value;
+                single-line: true;
+                font-family: Theme.font-mono;
+                font-size: 16px;
+                color: Theme.emphasis;
+                selection-background-color: Theme.accent.with-alpha(0.35);
+                selection-foreground-color: Theme.emphasis;
+                text-cursor-width: 2px;
+                property <int> input-focus: FilesApp.input-focus-seq;
+                accessible-role: text-input;
+                accessible-label: FilesApp.input-title;
+                init => {
+                    self.focus();
+                }
+                changed input-focus => {
+                    self.focus();
+                    self.set-selection-offsets(FilesApp.input-sel-start, FilesApp.input-sel-end);
+                }
+                edited => {
+                    FilesApp.input-changed(self.text);
+                }
+            }
+        }
+        if FilesApp.input-error != "" : Text {
+            x: 16px;
+            y: 218px;
+            width: 508px;
+            height: 24px;
+            text: FilesApp.input-error;
+            font-size: 10px;
+            font-weight: 600;
+            color: Theme.error;
+            font-family: Theme.font-body;
+            vertical-alignment: TextVerticalAlignment.center;
+            overflow: elide;
+        }
+    }
+
+    // ═══════════ 5. Toast（跨页面，键盘上方）═══════════
+    if FilesApp.toast != "" : Rectangle {
+        x: 16px;
+        y: root.kb-visible ? 700px : 980px;
+        width: 508px;
+        height: 46px;
+        border-radius: 4px;
+        background: Theme.card;
+        border-width: 1px;
+        border-color: FilesApp.toast-error ? Theme.error.with-alpha(0.65) : Theme.border;
+        Text {
+            x: 14px;
+            y: Theme.text-nudge;
+            width: parent.width - 28px;
+            height: 100%;
+            text: FilesApp.toast;
+            font-size: 10px;
+            font-weight: 600;
+            color: FilesApp.toast-error ? Theme.error : Theme.fg;
+            font-family: Theme.font-body;
+            vertical-alignment: TextVerticalAlignment.center;
+            overflow: elide;
+        }
+        TouchArea {
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 100%;
+            clicked => {
+                FilesApp.dismiss-toast();
+            }
+        }
+    }
+
+    // ═══════════ 6. 公共键盘（input 变体）═══════════
+    if root.kb-visible : Keyboard {
+        x: 0px;
+        y: 765px;
+        width: 540px;
+        height: 405px;
+        enabled: !FilesApp.busy && !FilePreview.edit-busy && !FilePreview.loading;
+    }
+
+    // ═══════════ 7. 底部面板 ═══════════
+    if FilesApp.sheet != "" : Rectangle {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+
+        Rectangle {
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 100%;
+            background: #000000;
+            opacity: 0.72;
+        }
+        TouchArea {
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 100%;
+            clicked => {
+                FilesApp.close-sheet();
+            }
+        }
+
+        // ── 位置与路径 ──
+        if FilesApp.sheet == "places" : Rectangle {
+            x: 0px;
+            y: 1170px - 820px;
+            width: 100%;
+            height: 820px;
+            background: Theme.card-alt;
+            border-width: 1px;
+            border-color: Theme.border;
+
+            TouchArea {
+                x: 0px;
+                y: 0px;
+                width: 100%;
+                height: 100%;
+            }
+            SheetHead {
+                x: 0px;
+                y: 0px;
+                width: 100%;
+                height: 64px;
+                title: "位置与路径";
+                detail: FilesApp.cwd;
+                close => {
+                    FilesApp.close-sheet();
+                }
+            }
+            crumb-flick := Flickable {
+                x: 16px;
+                y: 78px;
+                width: 508px;
+                height: 42px;
+                content-width: Math.max(self.width, FilesApp.crumbs.length * 102px);
+                content-height: self.height;
+                interactive: FilesApp.crumbs.length * 102px > self.width;
+                for c[i] in FilesApp.crumbs : Rectangle {
+                    x: i * 102px;
+                    y: 0px;
+                    width: 96px;
+                    height: 42px;
+                    border-radius: 4px;
+                    background: i == FilesApp.crumbs.length - 1 ? Theme.emphasis.with-alpha(0.14) : Theme.card;
+                    border-width: 1px;
+                    border-color: i == FilesApp.crumbs.length - 1 ? Theme.emphasis.with-alpha(0.55) : Theme.border;
+                    Text {
+                        x: 6px;
+                        y: Theme.text-nudge;
+                        width: parent.width - 12px;
+                        height: 100%;
+                        text: c.name;
+                        font-size: 10px;
+                        font-weight: 600;
+                        color: i == FilesApp.crumbs.length - 1 ? Theme.emphasis : Theme.fg;
+                        font-family: Theme.font-body;
+                        horizontal-alignment: TextHorizontalAlignment.center;
+                        vertical-alignment: TextVerticalAlignment.center;
+                        overflow: elide;
+                    }
+                    crumb-ta := TouchArea {
+                        x: 0px;
+                        y: 0px;
+                        width: 100%;
+                        height: 100%;
+                        clicked => {
+                            FilesApp.open-place(c.path);
+                        }
+                    }
+                    opacity: crumb-ta.pressed ? 0.7 : 1.0;
+                }
+            }
+            Text {
+                x: 20px;
+                y: 132px;
+                width: 300px;
+                height: 20px;
+                text: "快捷位置";
+                font-size: 9px;
+                font-weight: 700;
+                letter-spacing: 1px;
+                color: Theme.muted;
+                font-family: Theme.font-mono;
+                vertical-alignment: TextVerticalAlignment.center;
+            }
+            ListView {
+                x: 0px;
+                y: 158px;
+                width: 100%;
+                height: 640px;
+                for p in FilesApp.places : Rectangle {
+                    width: 100%;
+                    height: 60px;
+                    background: place-ta.pressed ? Theme.track : transparent;
+                    Rectangle {
+                        x: 20px;
+                        y: 12px;
+                        width: 34px;
+                        height: 34px;
+                        border-radius: 4px;
+                        background: Theme.card;
+                        border-width: 1px;
+                        border-color: Theme.border;
+                        Text {
+                            x: 0px;
+                            y: Theme.text-nudge;
+                            width: 100%;
+                            height: 100%;
+                            text: p.kind == "recent" ? "近" : (p.kind == "mount" ? "盘" : "›");
+                            font-size: 13px;
+                            color: p.kind == "recent" ? Theme.muted : Theme.accent;
+                            font-family: Theme.font-mono;
+                            horizontal-alignment: TextHorizontalAlignment.center;
+                            vertical-alignment: TextVerticalAlignment.center;
+                        }
+                    }
+                    Text {
+                        x: 68px;
+                        y: 9px;
+                        width: parent.width - 88px;
+                        height: 24px;
+                        text: p.title;
+                        font-size: 13px;
+                        font-weight: 600;
+                        color: Theme.emphasis;
+                        font-family: Theme.font-body;
+                        vertical-alignment: TextVerticalAlignment.center;
+                        overflow: elide;
+                    }
+                    Text {
+                        x: 68px;
+                        y: 33px;
+                        width: parent.width - 88px;
+                        height: 17px;
+                        text: p.detail;
+                        font-size: 8.5px;
+                        color: Theme.muted;
+                        font-family: Theme.font-mono;
+                        vertical-alignment: TextVerticalAlignment.center;
+                        overflow: elide;
+                    }
+                    Rectangle {
+                        x: 20px;
+                        y: 59px;
+                        width: parent.width - 40px;
+                        height: 1px;
+                        background: Theme.border.with-alpha(0.55);
+                    }
+                    place-ta := TouchArea {
+                        x: 0px;
+                        y: 0px;
+                        width: 100%;
+                        height: 100%;
+                        clicked => {
+                            FilesApp.open-place(p.path);
+                        }
+                    }
+                }
+            }
+        }
+
+        // ── 排序 ──
+        if FilesApp.sheet == "sort" : Rectangle {
+            x: 0px;
+            y: 1170px - 440px;
+            width: 100%;
+            height: 440px;
+            background: Theme.card-alt;
+            border-width: 1px;
+            border-color: Theme.border;
+            TouchArea {
+                x: 0px;
+                y: 0px;
+                width: 100%;
+                height: 100%;
+            }
+            SheetHead {
+                x: 0px;
+                y: 0px;
+                width: 100%;
+                height: 64px;
+                title: "排序与过滤";
+                detail: "SORT · 文件夹始终置顶";
+                close => {
+                    FilesApp.close-sheet();
+                }
+            }
+            ActionRow {
+                x: 0px;
+                y: 64px;
+                width: 100%;
+                label: "名称";
+                detail: "自然排序：file2 在 file10 之前";
+                checked: FilesApp.sort-key == "name";
+                pick => {
+                    FilesApp.pick-sort("name");
+                }
+            }
+            ActionRow {
+                x: 0px;
+                y: 124px;
+                width: 100%;
+                label: "大小";
+                detail: "按字节大小排序";
+                checked: FilesApp.sort-key == "size";
+                pick => {
+                    FilesApp.pick-sort("size");
+                }
+            }
+            ActionRow {
+                x: 0px;
+                y: 184px;
+                width: 100%;
+                label: "修改时间";
+                detail: "按最后修改时间排序";
+                checked: FilesApp.sort-key == "time";
+                pick => {
+                    FilesApp.pick-sort("time");
+                }
+            }
+            ActionRow {
+                x: 0px;
+                y: 244px;
+                width: 100%;
+                label: "类型";
+                detail: "按扩展名分组";
+                checked: FilesApp.sort-key == "type";
+                pick => {
+                    FilesApp.pick-sort("type");
+                }
+            }
+            Rectangle {
+                x: 20px;
+                y: 312px;
+                width: parent.width - 40px;
+                height: 52px;
+                background: transparent;
+                Text {
+                    x: 0px;
+                    y: Theme.text-nudge;
+                    width: 180px;
+                    height: 100%;
+                    text: "排列方向";
+                    font-size: 12px;
+                    font-weight: 600;
+                    color: Theme.fg;
+                    font-family: Theme.font-body;
+                    vertical_alignment: TextVerticalAlignment.center;
+                }
+                BarBtn {
+                    x: 268px;
+                    y: 2px;
+                    width: 112px;
+                    height: 46px;
+                    label: "升序 ↑";
+                    active: !FilesApp.sort-desc;
+                    pick => {
+                        if (FilesApp.sort-desc) {
+                            FilesApp.toggle-sort-order();
+                        }
+                    }
+                }
+                BarBtn {
+                    x: 388px;
+                    y: 2px;
+                    width: 112px;
+                    height: 46px;
+                    label: "降序 ↓";
+                    active: FilesApp.sort-desc;
+                    pick => {
+                        if (!FilesApp.sort-desc) {
+                            FilesApp.toggle-sort-order();
+                        }
+                    }
+                }
+            }
+            Rectangle {
+                x: 20px;
+                y: 364px;
+                width: parent.width - 40px;
+                height: 60px;
+                background: hid-ta.pressed ? Theme.track.with-alpha(0.6) : transparent;
+                Text {
+                    x: 0px;
+                    y: 6px;
+                    width: 380px;
+                    height: 24px;
+                    text: "显示隐藏文件";
+                    font-size: 12px;
+                    font-weight: 600;
+                    color: Theme.fg;
+                    font-family: Theme.font-body;
+                    vertical_alignment: TextVerticalAlignment.center;
+                }
+                Text {
+                    x: 0px;
+                    y: 32px;
+                    width: 400px;
+                    height: 18px;
+                    text: "以 . 开头的文件和文件夹";
+                    font-size: 8.5px;
+                    color: Theme.muted;
+                    font-family: Theme.font-mono;
+                    vertical_alignment: TextVerticalAlignment.center;
+                }
+                SquareCheck {
+                    x: parent.width - 32px;
+                    y: 18px;
+                    checked: FilesApp.show-hidden;
+                }
+                hid-ta := TouchArea {
+                    x: 0px;
+                    y: 0px;
+                    width: 100%;
+                    height: 100%;
+                    clicked => {
+                        FilesApp.toggle-hidden();
+                    }
+                }
+            }
+        }
+
+        // ── 新建 ──
+        if FilesApp.sheet == "new" : Rectangle {
+            x: 0px;
+            y: 1170px - 264px;
+            width: 100%;
+            height: 264px;
+            background: Theme.card-alt;
+            border-width: 1px;
+            border-color: Theme.border;
+            TouchArea {
+                x: 0px;
+                y: 0px;
+                width: 100%;
+                height: 100%;
+            }
+            SheetHead {
+                x: 0px;
+                y: 0px;
+                width: 100%;
+                height: 64px;
+                title: "新建";
+                detail: "当前目录 · " + FilesApp.cwd;
+                close => {
+                    FilesApp.close-sheet();
+                }
+            }
+            ActionRow {
+                x: 0px;
+                y: 64px;
+                width: 100%;
+                label: "新建文件夹";
+                detail: "在当前位置创建目录";
+                tone: "accent";
+                pick => {
+                    FilesApp.run-action("new-dir");
+                }
+            }
+            ActionRow {
+                x: 0px;
+                y: 124px;
+                width: 100%;
+                label: "新建文本文件";
+                detail: "创建空 .txt 并直接打开编辑器";
+                tone: "accent";
+                pick => {
+                    FilesApp.run-action("new-text");
+                }
+            }
+            ActionRow {
+                x: 0px;
+                y: 184px;
+                width: 100%;
+                label: "新建空白文件";
+                detail: "创建 0 字节文件";
+                tone: "accent";
+                pick => {
+                    FilesApp.run-action("new-file");
+                }
+            }
+        }
+
+        // ── 条目操作 ──
+        if FilesApp.sheet == "actions" : Rectangle {
+            x: 0px;
+            y: 1170px - Math.min(760px, 142px + FilesApp.sheet-actions.length * 60px);
+            width: 100%;
+            height: Math.min(760px, 142px + FilesApp.sheet-actions.length * 60px);
+            background: Theme.card-alt;
+            border-width: 1px;
+            border-color: Theme.border;
+            TouchArea {
+                x: 0px;
+                y: 0px;
+                width: 100%;
+                height: 100%;
+            }
+            Rectangle {
+                x: (parent.width - 48px) / 2;
+                y: 10px;
+                width: 48px;
+                height: 3px;
+                border-radius: 1.5px;
+                background: Theme.muted.with-alpha(0.55);
+            }
+            Text {
+                x: 20px;
+                y: 24px;
+                width: parent.width - 96px;
+                height: 28px;
+                text: FilesApp.sheet-entry-name;
+                font-size: 14px;
+                font-weight: 700;
+                color: Theme.emphasis;
+                font-family: Theme.font-body;
+                vertical-alignment: TextVerticalAlignment.center;
+                overflow: elide;
+            }
+            Text {
+                x: 20px;
+                y: 52px;
+                width: parent.width - 96px;
+                height: 18px;
+                text: FilesApp.sheet-entry-meta;
+                font-size: 8.5px;
+                color: Theme.muted;
+                font-family: Theme.font-mono;
+                vertical-alignment: TextVerticalAlignment.center;
+                overflow: elide;
+            }
+            close-x := TouchArea {
+                x: parent.width - 58px;
+                y: 8px;
+                width: 46px;
+                height: 46px;
+                clicked => {
+                    FilesApp.close-sheet();
+                }
+            }
+            Rectangle {
+                x: parent.width - 58px;
+                y: 8px;
+                width: 46px;
+                height: 46px;
+                border-radius: 4px;
+                background: Theme.card;
+                border-width: 1px;
+                border-color: close-x.pressed ? Theme.emphasis.with-alpha(0.6) : Theme.border;
+                Text {
+                    x: 0px;
+                    y: Theme.text-nudge;
+                    width: 100%;
+                    height: 100%;
+                    text: "×";
+                    font-size: 14px;
+                    color: Theme.emphasis;
+                    horizontal-alignment: TextHorizontalAlignment.center;
+                    vertical-alignment: TextVerticalAlignment.center;
+                }
+            }
+            Rectangle {
+                x: 0px;
+                y: 78px;
+                width: 100%;
+                height: 1px;
+                background: Theme.border.with-alpha(0.55);
+            }
+            ListView {
+                x: 0px;
+                y: 82px;
+                width: 100%;
+                height: parent.height - 88px;
+                for a in FilesApp.sheet-actions : ActionRow {
+                    label: a.label;
+                    detail: a.detail;
+                    tone: a.tone;
+                    enabled: a.enabled;
+                    pick => {
+                        FilesApp.run-action(a.id);
+                    }
+                }
+            }
+        }
+
+        // ── 属性 ──
+        if FilesApp.sheet == "props" : Rectangle {
+            x: 0px;
+            y: 1170px - Math.min(820px, 142px + FilesApp.props.length * 62px);
+            width: 100%;
+            height: Math.min(820px, 142px + FilesApp.props.length * 62px);
+            background: Theme.card-alt;
+            border-width: 1px;
+            border-color: Theme.border;
+            TouchArea {
+                x: 0px;
+                y: 0px;
+                width: 100%;
+                height: 100%;
+            }
+            SheetHead {
+                x: 0px;
+                y: 0px;
+                width: 100%;
+                height: 64px;
+                title: "属性";
+                detail: FilesApp.cwd;
+                close => {
+                    FilesApp.close-sheet();
+                }
+            }
+            Rectangle {
+                x: 0px;
+                y: 64px;
+                width: 100%;
+                height: 1px;
+                background: Theme.border.with-alpha(0.55);
+            }
+            Flickable {
+                x: 20px;
+                y: 70px;
+                width: 500px;
+                height: parent.height - 78px;
+                content-width: self.width;
+                content-height: Math.max(self.height, FilesApp.props.length * 62px + 8px);
+                interactive: FilesApp.props.length * 62px + 8px > self.height;
+                for p[i] in FilesApp.props : Rectangle {
+                    x: 0px;
+                    y: i * 62px;
+                    width: parent.width;
+                    height: 62px;
+                    background: transparent;
+                    Text {
+                        x: 0px;
+                        y: 9px;
+                        width: 96px;
+                        height: 20px;
+                        text: p.label;
+                        font-size: 9.5px;
+                        color: Theme.muted;
+                        font-family: Theme.font-body;
+                        vertical-alignment: TextVerticalAlignment.top;
+                        overflow: elide;
+                    }
+                    Text {
+                        x: 104px;
+                        y: 6px;
+                        width: parent.width - 104px;
+                        height: 50px;
+                        text: p.value;
+                        font-size: p.mono ? 9px : 11px;
+                        color: Theme.fg;
+                        font-family: p.mono ? Theme.font-mono : Theme.font-body;
+                        wrap: word-wrap;
+                        vertical-alignment: TextVerticalAlignment.top;
+                        overflow: elide;
+                    }
+                    Rectangle {
+                        x: 0px;
+                        y: 61px;
+                        width: parent.width;
+                        height: 1px;
+                        background: Theme.border.with-alpha(0.55);
+                    }
+                }
+            }
+        }
+
+        // ── 解压 ──
+        if FilesApp.sheet == "extract" : Rectangle {
+            x: 0px;
+            y: 1170px - 356px;
+            width: 100%;
+            height: 356px;
+            background: Theme.card-alt;
+            border-width: 1px;
+            border-color: Theme.border;
+            TouchArea {
+                x: 0px;
+                y: 0px;
+                width: 100%;
+                height: 100%;
+            }
+            SheetHead {
+                x: 0px;
+                y: 0px;
+                width: 100%;
+                height: 64px;
+                title: "解压压缩包";
+                detail: FilesApp.sheet-entry-path;
+                close => {
+                    FilesApp.close-sheet();
+                }
+            }
+            Text {
+                x: 20px;
+                y: 66px;
+                width: 500px;
+                height: 22px;
+                text: FilesApp.sheet-entry-name;
+                font-size: 13px;
+                font-weight: 600;
+                color: Theme.emphasis;
+                font-family: Theme.font-body;
+                vertical-alignment: TextVerticalAlignment.center;
+                overflow: elide;
+            }
+            Text {
+                x: 20px;
+                y: 90px;
+                width: 500px;
+                height: 18px;
+                text: FilesApp.extract-note;
+                font-size: 8.5px;
+                color: Theme.muted;
+                font-family: Theme.font-mono;
+                vertical-alignment: TextVerticalAlignment.center;
+                overflow: elide;
+            }
+            opt1-ta := TouchArea {
+                x: 20px;
+                y: 122px;
+                width: 500px;
+                height: 56px;
+                clicked => {
+                    FilesApp.toggle-extract-newdir();
+                }
+            }
+            Rectangle {
+                x: 20px;
+                y: 122px;
+                width: 500px;
+                height: 56px;
+                background: opt1-ta.pressed ? Theme.track.with-alpha(0.6) : transparent;
+                SquareCheck {
+                    x: 0px;
+                    y: 16px;
+                    checked: FilesApp.extract-new-dir;
+                }
+                Text {
+                    x: 38px;
+                    y: 6px;
+                    width: 440px;
+                    height: 24px;
+                    text: "解压到新建子文件夹";
+                    font-size: 12px;
+                    font-weight: 600;
+                    color: Theme.fg;
+                    font-family: Theme.font-body;
+                    vertical_alignment: TextVerticalAlignment.center;
+                }
+                Text {
+                    x: 38px;
+                    y: 31px;
+                    width: 440px;
+                    height: 18px;
+                    text: FilesApp.extract-dest;
+                    font-size: 8.5px;
+                    color: Theme.muted;
+                    font-family: Theme.font-mono;
+                    vertical-alignment: TextVerticalAlignment.center;
+                    overflow: elide;
+                }
+            }
+            opt2-ta := TouchArea {
+                x: 20px;
+                y: 186px;
+                width: 500px;
+                height: 56px;
+                clicked => {
+                    FilesApp.toggle-extract-overwrite();
+                }
+            }
+            Rectangle {
+                x: 20px;
+                y: 186px;
+                width: 500px;
+                height: 56px;
+                background: opt2-ta.pressed ? Theme.track.with-alpha(0.6) : transparent;
+                SquareCheck {
+                    x: 0px;
+                    y: 16px;
+                    checked: FilesApp.extract-overwrite;
+                }
+                Text {
+                    x: 38px;
+                    y: 6px;
+                    width: 440px;
+                    height: 24px;
+                    text: "覆盖已存在的文件";
+                    font-size: 12px;
+                    font-weight: 600;
+                    color: Theme.fg;
+                    font-family: Theme.font-body;
+                    vertical_alignment: TextVerticalAlignment.center;
+                }
+                Text {
+                    x: 38px;
+                    y: 31px;
+                    width: 440px;
+                    height: 18px;
+                    text: "关闭时遇到同名文件会报错中止";
+                    font-size: 8.5px;
+                    color: Theme.muted;
+                    font-family: Theme.font-body;
+                    vertical_alignment: TextVerticalAlignment.center;
+                    overflow: elide;
+                }
+            }
+            BarBtn {
+                x: 20px;
+                y: 286px;
+                width: 238px;
+                height: 52px;
+                label: "取消";
+                pick => {
+                    FilesApp.close-sheet();
+                }
+            }
+            BarBtn {
+                x: 270px;
+                y: 286px;
+                width: 250px;
+                height: 52px;
+                label: "开始解压";
+                strong: true;
+                pick => {
+                    FilesApp.run-action("extract-go");
+                }
+            }
+        }
+
+        // ── 通用确认（删除 / 覆盖 / 未保存 / 保存冲突）──
+        if FilesApp.sheet == "confirm" : Rectangle {
+            x: 0px;
+            y: 1170px - 328px;
+            width: 100%;
+            height: 328px;
+            background: Theme.card-alt;
+            border-width: 1px;
+            border-color: FilesApp.confirm-danger ? Theme.error.with-alpha(0.45) : Theme.border;
+            TouchArea {
+                x: 0px;
+                y: 0px;
+                width: 100%;
+                height: 100%;
+            }
+            Rectangle {
+                x: 20px;
+                y: 20px;
+                width: 42px;
+                height: 3px;
+                border-radius: 1.5px;
+                background: FilesApp.confirm-danger ? Theme.error : Theme.emphasis;
+            }
+            Text {
+                x: 20px;
+                y: 34px;
+                width: parent.width - 40px;
+                height: 32px;
+                text: FilesApp.confirm-title;
+                font-size: 18px;
+                font-weight: 700;
+                color: FilesApp.confirm-danger ? Theme.error : Theme.emphasis;
+                font-family: Theme.font-body;
+                vertical-alignment: TextVerticalAlignment.center;
+                overflow: elide;
+            }
+            Text {
+                x: 20px;
+                y: 78px;
+                width: parent.width - 40px;
+                height: 118px;
+                text: FilesApp.confirm-body;
+                font-size: 10.5px;
+                color: Theme.fg;
+                font-family: Theme.font-body;
+                wrap: word-wrap;
+                vertical-alignment: TextVerticalAlignment.top;
+            }
+            BarBtn {
+                x: 20px;
+                y: 240px;
+                width: 238px;
+                height: 54px;
+                label: "取消";
+                pick => {
+                    FilesApp.confirm-cancel();
+                }
+            }
+            BarBtn {
+                x: 270px;
+                y: 240px;
+                width: 250px;
+                height: 54px;
+                label: FilesApp.confirm-label;
+                strong: true;
+                danger: FilesApp.confirm-danger;
+                pick => {
+                    FilesApp.confirm-ok();
+                }
+            }
+        }
+    }
+
+    // ═══════════ 8. 长任务遮罩 ═══════════
+    if FilesApp.busy : Rectangle {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        Rectangle {
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 100%;
+            background: #000000;
+            opacity: 0.72;
+        }
+        Rectangle {
+            x: 36px;
+            y: (parent.height - self.height) / 2;
+            width: 468px;
+            height: FilesApp.busy-cancel ? 236px : 190px;
+            border-radius: 6px;
+            background: Theme.card;
+            border-width: 1px;
+            border-color: Theme.border;
+            Rectangle {
+                x: 22px;
+                y: 20px;
+                width: 42px;
+                height: 3px;
+                border-radius: 1.5px;
+                background: Theme.accent;
+            }
+            Text {
+                x: 22px;
+                y: 36px;
+                width: parent.width - 44px;
+                height: 28px;
+                text: "请稍候";
+                font-size: 18px;
+                font-weight: 700;
+                color: Theme.emphasis;
+                font-family: Theme.font-body;
+                vertical-alignment: TextVerticalAlignment.center;
+            }
+            Text {
+                x: 22px;
+                y: 72px;
+                width: parent.width - 44px;
+                height: 70px;
+                text: FilesApp.busy-text;
+                font-size: 10px;
+                color: Theme.fg;
+                font-family: Theme.font-body;
+                wrap: word-wrap;
+                vertical-alignment: TextVerticalAlignment.top;
+            }
+            if FilesApp.busy-cancel : BarBtn {
+                x: 22px;
+                y: 166px;
+                width: 190px;
+                height: 50px;
+                label: "取消操作";
+                pick => {
+                    FilesApp.cancel-busy();
+                }
+            }
+            if !FilesApp.busy-cancel : Text {
+                x: 22px;
+                y: 148px;
+                width: parent.width - 44px;
+                height: 20px;
+                text: "操作完成前请勿关闭面板";
+                font-size: 8.5px;
+                color: Theme.muted;
+                font-family: Theme.font-mono;
+                vertical-alignment: TextVerticalAlignment.center;
+            }
+        }
+    }
+}

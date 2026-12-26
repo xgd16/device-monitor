@@ -25,6 +25,8 @@ use crate::{App, KbPopupItem, KeyCap, Keypad, Terminal, Wifi};
 pub enum Variant {
     Terminal,
     Password,
+    /// 文件管理输入 / 查找 / 编辑器共享键盘（主题化，含方向键/换行/收起）
+    Input,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -171,6 +173,7 @@ pub fn reset(ui: &App, variant: Variant) {
     g.set_variant(match variant {
         Variant::Terminal => 0,
         Variant::Password => 1,
+        Variant::Input => 2,
     });
     g.set_pressed_uid(-1);
     g.set_popup_visible(false);
@@ -235,6 +238,7 @@ fn build_keys(ui: &App) {
     g.set_variant(match variant {
         Variant::Terminal => 0,
         Variant::Password => 1,
+        Variant::Input => 2,
     });
     g.set_keys(sync_model(g.get_keys(), keys));
 }
@@ -495,7 +499,11 @@ fn on_up(w: &Weak<App>, x: f32, y: f32) {
                         st.alt = false;
                         st.shift = false;
                         keys_dirty = true;
-                        out = Out::Hide;
+                        if st.variant == Variant::Input {
+                            out = Out::Emit("Hide".to_string(), p.mods);
+                        } else {
+                            out = Out::Hide;
+                        }
                     }
                     id if id.starts_with("Layer:") => {
                         if let Ok(n) = id[6..].parse::<usize>() {
@@ -555,6 +563,11 @@ fn on_cancel(w: &Weak<App>) {
 
 fn dispatch(w: &Weak<App>, id: &str, mods: Mods) {
     let Some(ui) = w.upgrade() else { return };
+    // 文件管理 input 变体：字符/特殊键注入原生 TextInput（见 files.rs::keyboard_key）
+    if ui.global::<Keypad>().get_variant() == 2 {
+        crate::files::keyboard_key(w, id);
+        return;
+    }
     if id == "Hide" {
         if ui.global::<Terminal>().get_visible() && ui.global::<Terminal>().get_kb_open() {
             crate::terminal::toggle_kb(w);
@@ -587,12 +600,14 @@ impl PopupState {
         let (item_w, h, pad, gap) = match variant {
             Variant::Terminal => (44.0, 48.0, 4.0, 4.0),
             Variant::Password => (38.0, 46.0, 4.0, 4.0),
+            Variant::Input => (42.0, 48.0, 4.0, 4.0),
         };
         let count = key.alternates.len();
         let w = pad * 2.0 + count as f32 * item_w + count.saturating_sub(1) as f32 * gap;
         let vw = match variant {
             Variant::Terminal => 540.0,
             Variant::Password => 460.0,
+            Variant::Input => 540.0,
         };
         let margin = 4.0;
         let x = (key.x + key.w / 2.0 - w / 2.0).clamp(margin, (vw - margin - w).max(margin));
@@ -640,6 +655,7 @@ fn build_layout(variant: Variant, layer: usize) -> Vec<KeyDef> {
     match variant {
         Variant::Terminal => build_terminal(&mut keys, layer.min(3)),
         Variant::Password => build_password(&mut keys, layer.min(2)),
+        Variant::Input => build_input(&mut keys, layer.min(2)),
     }
     keys
 }
@@ -888,6 +904,184 @@ fn build_password(keys: &mut Vec<KeyDef>, layer: usize) {
     }
 }
 
+/// 文件管理共享键盘（405px 高 / 540 宽）：顶排辅助键 + 三行字母 + 底排功能键。
+fn build_input(keys: &mut Vec<KeyDef>, layer: usize) {
+    const X: f32 = 6.0;
+    const W: f32 = 528.0;
+    const H: f32 = 62.0;
+    const SP: f32 = 4.0;
+    let grid = RowGrid { x: X, y0: 64.0, step: 72.0, w: W, h: H, spacing: SP };
+
+    add_row(
+        keys,
+        X,
+        8.0,
+        W,
+        44.0,
+        SP,
+        &[
+            (1.0, "Tab", "Tab", 1, NONE),
+            (1.0, "Left", "←", 1, NONE),
+            (1.0, "Right", "→", 1, NONE),
+            (1.3, "Clear", "清空", 1, NONE),
+            (1.0, "Hide", "收起", 1, NONE),
+        ],
+    );
+
+    let bottom = |keys: &mut Vec<KeyDef>, first_label: &'static str, first_id: &'static str| {
+        add_row(
+            keys,
+            X,
+            grid.y0 + 3.0 * grid.step,
+            W,
+            H,
+            SP,
+            &[
+                (1.3, first_id, first_label, 2, NONE),
+                (1.0, ".", ".", 0, NONE),
+                (1.0, "_", "_", 0, NONE),
+                (1.0, "-", "-", 0, NONE),
+                (2.3, "Space", "空格", 0, NONE),
+                (1.0, "/", "/", 0, NONE),
+                (1.5, "Enter", "换行", 1, NONE),
+            ],
+        );
+    };
+
+    match layer {
+        0 => {
+            add_letter_rows(keys, &grid);
+            bottom(keys, "123", "Layer:1");
+        }
+        1 => {
+            add_row(
+                keys,
+                X,
+                grid.y0,
+                W,
+                H,
+                SP,
+                &[
+                    (1.0, "1", "1", 0, NONE),
+                    (1.0, "2", "2", 0, NONE),
+                    (1.0, "3", "3", 0, NONE),
+                    (1.0, "4", "4", 0, NONE),
+                    (1.0, "5", "5", 0, NONE),
+                    (1.0, "6", "6", 0, NONE),
+                    (1.0, "7", "7", 0, NONE),
+                    (1.0, "8", "8", 0, NONE),
+                    (1.0, "9", "9", 0, NONE),
+                    (1.0, "0", "0", 0, NONE),
+                ],
+            );
+            add_row(
+                keys,
+                X,
+                grid.y0 + grid.step,
+                W,
+                H,
+                SP,
+                &[
+                    (1.0, "+", "+", 0, NONE),
+                    (1.0, "-", "-", 0, NONE),
+                    (1.0, "_", "_", 0, NONE),
+                    (1.0, "=", "=", 0, NONE),
+                    (1.0, "(", "(", 0, NONE),
+                    (1.0, ")", ")", 0, NONE),
+                    (1.0, "[", "[", 0, NONE),
+                    (1.0, "]", "]", 0, NONE),
+                    (1.0, "@", "@", 0, NONE),
+                    (1.0, "#", "#", 0, NONE),
+                ],
+            );
+            add_row(
+                keys,
+                X,
+                grid.y0 + 2.0 * grid.step,
+                W,
+                H,
+                SP,
+                &[
+                    (1.3, "Layer:2", "符号", 2, NONE),
+                    (1.0, ":", ":", 0, NONE),
+                    (1.0, ";", ";", 0, NONE),
+                    (1.0, "'", "'", 0, NONE),
+                    (1.0, "\"", "\"", 0, NONE),
+                    (1.0, "<", "<", 0, NONE),
+                    (1.0, ">", ">", 0, NONE),
+                    (1.0, ",", ",", 0, NONE),
+                    (1.0, ".", ".", 0, NONE),
+                    (1.7, "Backspace", "退格", 1, NONE),
+                ],
+            );
+            bottom(keys, "ABC", "Layer:0");
+        }
+        _ => {
+            add_row(
+                keys,
+                X,
+                grid.y0,
+                W,
+                H,
+                SP,
+                &[
+                    (1.0, "!", "!", 0, NONE),
+                    (1.0, "@", "@", 0, NONE),
+                    (1.0, "#", "#", 0, NONE),
+                    (1.0, "$", "$", 0, NONE),
+                    (1.0, "%", "%", 0, NONE),
+                    (1.0, "^", "^", 0, NONE),
+                    (1.0, "&", "&", 0, NONE),
+                    (1.0, "*", "*", 0, NONE),
+                    (1.0, "(", "(", 0, NONE),
+                    (1.0, ")", ")", 0, NONE),
+                ],
+            );
+            add_row(
+                keys,
+                X,
+                grid.y0 + grid.step,
+                W,
+                H,
+                SP,
+                &[
+                    (1.0, "_", "_", 0, NONE),
+                    (1.0, "-", "-", 0, NONE),
+                    (1.0, "+", "+", 0, NONE),
+                    (1.0, "=", "=", 0, NONE),
+                    (1.0, "{", "{", 0, NONE),
+                    (1.0, "}", "}", 0, NONE),
+                    (1.0, "[", "[", 0, NONE),
+                    (1.0, "]", "]", 0, NONE),
+                    (1.0, "|", "|", 0, NONE),
+                    (1.0, "\\", "\\", 0, NONE),
+                ],
+            );
+            add_row(
+                keys,
+                X,
+                grid.y0 + 2.0 * grid.step,
+                W,
+                H,
+                SP,
+                &[
+                    (1.3, "Layer:1", "123", 2, NONE),
+                    (1.0, ":", ":", 0, NONE),
+                    (1.0, ";", ";", 0, NONE),
+                    (1.0, "'", "'", 0, NONE),
+                    (1.0, "\"", "\"", 0, NONE),
+                    (1.0, "~", "~", 0, NONE),
+                    (1.0, "`", "`", 0, NONE),
+                    (1.0, ",", ",", 0, NONE),
+                    (1.0, "?", "?", 0, NONE),
+                    (1.7, "Backspace", "退格", 1, NONE),
+                ],
+            );
+            bottom(keys, "ABC", "Layer:0");
+        }
+    }
+}
+
 struct RowGrid {
     x: f32,
     y0: f32,
@@ -1124,10 +1318,28 @@ mod tests {
     }
 
     #[test]
+    fn input_layouts_fit_keyboard_area() {
+        for layer in 0..=2 {
+            let keys = build_layout(Variant::Input, layer);
+            assert!(keys.len() >= 30, "input layer {layer} has too few keys: {}", keys.len());
+            check_bounds(&keys, 540.0, 405.0);
+        }
+        let keys = build_layout(Variant::Input, 0);
+        for id in ["Tab", "Left", "Right", "Clear", "Hide", "Space", "Enter", "Backspace", "Shift", "Layer:1"] {
+            assert!(keys.iter().any(|k| k.id == id), "missing input key {id}");
+        }
+        let digits = build_layout(Variant::Input, 1);
+        assert!(digits.iter().any(|k| k.id == "7"));
+        for id in ["Backspace", "Layer:2", "Layer:0"] {
+            assert!(digits.iter().any(|k| k.id == id), "missing input layer1 key {id}");
+        }
+    }
+
+    #[test]
     fn popup_stays_inside_keyboard() {
-        for variant in [Variant::Terminal, Variant::Password] {
+        for variant in [Variant::Terminal, Variant::Password, Variant::Input] {
             let (w, h) = match variant {
-                Variant::Terminal => (540.0, 405.0),
+                Variant::Terminal | Variant::Input => (540.0, 405.0),
                 Variant::Password => (460.0, 226.0),
             };
             let max_layer = if variant == Variant::Terminal { 3 } else { 2 };

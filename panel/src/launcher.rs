@@ -11,7 +11,7 @@
 use slint::{ComponentHandle, ModelRc, VecModel, Weak};
 
 use crate::runtime::{begin_ui_transition, tracing_or_log};
-use crate::{App, Launcher, LauncherApp, SettingsApp, Terminal};
+use crate::{App, FilesApp, Launcher, LauncherApp, SettingsApp, Terminal};
 
 fn registry() -> Vec<LauncherApp> {
     vec![
@@ -28,6 +28,14 @@ fn registry() -> Vec<LauncherApp> {
             title: "终端".into(),
             subtitle: "本机 Shell · root PTY".into(),
             icon: "terminal".into(),
+            tone: "ink".into(),
+            enabled: true,
+        },
+        LauncherApp {
+            id: "files".into(),
+            title: "文件".into(),
+            subtitle: "本机存储 · 浏览管理".into(),
+            icon: "files".into(),
             tone: "ink".into(),
             enabled: true,
         },
@@ -61,6 +69,9 @@ pub fn init(app: &App, weak: Weak<App>, _demo: bool) {
                 }
                 "terminal" => {
                     ui.global::<Terminal>().invoke_open();
+                }
+                "files" => {
+                    ui.global::<FilesApp>().invoke_open();
                 }
                 other => {
                     tracing_or_log(&format!("功能抽屉 → 未知 App：{other}"));

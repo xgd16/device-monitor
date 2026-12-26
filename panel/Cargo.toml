@@ -32,6 +32,8 @@ tungstenite = "0.30.0"
 portable-pty = "0.8"
 libc = "0.2"
 chrono = "0.4"
+# 非 UTF-8 文本只读预览回退（GB18030 / UTF-16）
+encoding_rs = "0.8"
 device-monitor-settings = { path = "../settings" }
 
 # 平台分流：macOS 用 winit 窗口预览；Linux(设备) 用 linuxkms + libinput 直驱 DRM。
@@ -43,6 +45,7 @@ slint = { version = "1.18.1", default-features = false, features = [
     "accessibility",
     "backend-winit",
     "renderer-skia",
+    "image-default-formats",
 ] }
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
@@ -53,6 +56,7 @@ slint = { version = "1.18.1", default-features = false, features = [
     "backend-linuxkms",
     "backend-linuxkms-libinput",
     "renderer-skia-vulkan",
+    "image-default-formats",
 ] }
 # splash 的 DRM master/dumb buffer/set_crtc（已随 linuxkms 后端进锁文件，无新下载）
 drm = "0.14"
