@@ -1,10 +1,43 @@
 // 底部上滑「功能」抽屉：App 宫格。
 //
-// 内容由 Rust 侧 launcher.rs 的注册表驱动（Launcher.apps），点击统一回调
+// 内容由 Rust 侧 apps/launcher.rs 的注册表驱动（Launcher.apps），点击统一回调
 // Launcher.launch-app(id)；这里只负责遮罩、抽屉容器、滑入/滑出、宫格渲染。
 // 手势与动画与第一版空壳保持一致，后续新增 App 只改注册表。
-import { Theme } from "theme.slint";
-import { Launcher } from "data.slint";
+import { Theme } from "../theme.slint";
+
+// ── 底部上滑「功能」抽屉（App 宫格，首个 App = 设置）──
+// 后续功能项由 Rust 侧 launcher.rs 通过 apps 模型下发，点击统一走 launch-app(id)。
+export struct LauncherApp {
+    id: string,
+    title: string,
+    subtitle: string,
+    icon: string,
+    tone: string,
+    enabled: bool,
+}
+
+export global Launcher {
+    in-out property <bool> visible: false;
+    in-out property <[LauncherApp]> apps: [];
+    // 功能项点击/启动统一回调，由 Rust launcher.rs 按 id 分发。
+    callback launch-app(string);
+    // 可见性变化通知：Rust 侧用于日志与动画期间挂起后台 UI 更新。
+    callback visibility-changed();
+
+    public function open() {
+        if (!visible) {
+            visible = true;
+            visibility-changed();
+        }
+    }
+    public function close() {
+        if (visible) {
+            visible = false;
+            visibility-changed();
+        }
+    }
+}
+
 
 // 极简线性图标：按 icon 字段分支；当前只有设置（三条推子），后续按需扩展。
 component AppIcon inherits Rectangle {

@@ -8,8 +8,8 @@
 //!   数字/符号候选层，Shift 长按切换大写锁定；
 //! - 修饰键：Shift 单点一次大写、Caps Lock 持续大写；Ctrl / Alt 粘滞可叠加，使用后自动复位；
 //! - 按下瞬间调用 `haptic::tap()`（12ms / 20% 轻震，同一套实现）；
-//! - 只对使用方派发语义事件：终端交给 `terminal::keyboard_key` 编码进 PTY，WiFi 交给
-//!   `wifi::keyboard_*` 更新密码串。
+//! - 只对使用方派发语义事件：抽屉 App 通过 `apps::dispatch_soft_key` 按注册表分发
+//!   （终端编码进 PTY、文件管理注入输入控件），WiFi 覆盖层交给 `wifi::keyboard_*`。
 
 use std::cell::RefCell;
 use std::sync::Mutex;
@@ -19,7 +19,7 @@ use slint::{ComponentHandle, ModelRc, SharedString, Timer, TimerMode, VecModel, 
 
 use crate::haptic;
 use crate::runtime::sync_model;
-use crate::{App, KbPopupItem, KeyCap, Keypad, Terminal, Wifi};
+use crate::{App, KbPopupItem, KeyCap, Keypad, Wifi};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Variant {
@@ -543,7 +543,7 @@ fn on_up(w: &Weak<App>, x: f32, y: f32) {
     match out {
         Out::None => {}
         Out::Emit(id, mods) => dispatch(w, &id, mods),
-        Out::Hide => crate::terminal::toggle_kb(w),
+        Out::Hide => crate::apps::dispatch_soft_key(w, "Hide", false, false, false),
     }
 }
 
@@ -563,15 +563,13 @@ fn on_cancel(w: &Weak<App>) {
 
 fn dispatch(w: &Weak<App>, id: &str, mods: Mods) {
     let Some(ui) = w.upgrade() else { return };
-    // 文件管理 input 变体：字符/特殊键注入原生 TextInput（见 files.rs::keyboard_key）
+    // input 变体（文件管理输入/查找/编辑器）：字符/特殊键注入原生 TextInput
     if ui.global::<Keypad>().get_variant() == 2 {
-        crate::files::keyboard_key(w, id);
+        crate::apps::dispatch_soft_key(w, id, mods.ctrl, mods.alt, mods.shift);
         return;
     }
     if id == "Hide" {
-        if ui.global::<Terminal>().get_visible() && ui.global::<Terminal>().get_kb_open() {
-            crate::terminal::toggle_kb(w);
-        }
+        crate::apps::dispatch_soft_key(w, id, mods.ctrl, mods.alt, mods.shift);
         return;
     }
     let wifi_pass = ui.global::<Wifi>().get_visible()
@@ -587,12 +585,8 @@ fn dispatch(w: &Weak<App>, id: &str, mods: Mods) {
         }
         return;
     }
-    let terminal_ready = ui.global::<Terminal>().get_visible()
-        && ui.global::<Terminal>().get_kb_open()
-        && ui.global::<Terminal>().get_status() == "running";
-    if terminal_ready {
-        crate::terminal::keyboard_key(w, id, mods.ctrl, mods.alt, mods.shift);
-    }
+    // 其余按键交给打开中的抽屉 App（终端等），按注册顺序消费
+    crate::apps::dispatch_soft_key(w, id, mods.ctrl, mods.alt, mods.shift);
 }
 
 impl PopupState {

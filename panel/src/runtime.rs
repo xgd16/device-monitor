@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use slint::{ComponentHandle, Model, ModelRc, VecModel, Weak};
 
 use crate::clock::tick_now;
-use crate::{App, Launcher, SettingsApp, Terminal, Ui, settings_app, terminal};
+use crate::{App, Launcher, Ui};
 
 pub(crate) static REFRESH_REQUESTED: AtomicBool = AtomicBool::new(false);
 
@@ -220,20 +220,12 @@ pub(crate) fn spawn_screen_watch(w: Weak<App>) {
                 let _ = w.upgrade_in_event_loop(move |ui| {
                     ui.global::<Ui>().set_screen_on(on);
                     if !on {
-                        // 熄屏时收起功能抽屉与设置 App，亮屏后回到主界面
+                        // 熄屏时收起功能抽屉与所有 App，亮屏后回到主界面
                         let launcher = ui.global::<Launcher>();
                         if launcher.get_visible() {
                             launcher.set_visible(false);
                         }
-                        if ui.global::<SettingsApp>().get_visible() {
-                            settings_app::force_close(&ui);
-                        }
-                        if ui.global::<Terminal>().get_visible() {
-                            terminal::force_close(&ui);
-                        }
-                        if ui.global::<crate::FilesApp>().get_visible() {
-                            crate::files::force_close(&ui);
-                        }
+                        crate::apps::force_close_all(&ui);
                     }
                     if on {
                         tick_now(&ui);

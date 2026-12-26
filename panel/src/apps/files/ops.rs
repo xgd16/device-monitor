@@ -10,7 +10,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use chrono::{FixedOffset, TimeZone};
 
-use crate::files_api::{Entry, FsBackend};
+use super::api::{Entry, FsBackend};
 
 pub const KIND_FOLDER: &str = "folder";
 pub const KIND_TEXT: &str = "text";

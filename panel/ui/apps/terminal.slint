@@ -1,6 +1,6 @@
 // 终端 App（抽屉里的第二个 App）：全屏本机终端。
 //
-// 几何常量与 panel/src/terminal.rs 保持一致：
+// 几何常量与 panel/src/apps/terminal/mod.rs 保持一致：
 //   · 终端网格列数由 Slint 实测 cell-w 动态计算（floor((540-16)/cell-w)，约 67 列），
 //     通过 Terminal.viewport-cols(cols) 上报 Rust 同步解析器/PtySize，避免不同字宽下右侧裁列；
 //     左对齐 8px 内边距；键盘展开 45 行 / 收起 72 行；行高 15px、字号 12px。
@@ -9,9 +9,52 @@
 //   · 终端配色固定深色（xterm 经典配色），不随浅色主题切换，保证 ANSI 颜色准确。
 // 渲染：Rust 侧把字符网格合并为 TermSpan（同色连续文本段），这里只画 span + 光标，
 // 不逐格建控件；光标常亮不闪烁（无常驻动画）。
-import { Theme } from "theme.slint";
-import { Terminal } from "data.slint";
-import { Keyboard } from "keyboard.slint";
+import { Theme } from "../theme.slint";
+import { Keyboard } from "../keyboard.slint";
+
+// 终端渲染段：Rust 把字符网格合并为同色/同属性的连续文本段
+export struct TermSpan {
+    row: int,
+    col: int,
+    width: int,
+    text: string,
+    fg: color,
+    bg: color,
+    bold: bool,
+    underline: bool,
+}
+
+// ── 终端 App（抽屉里的第二个 App）：面板进程内直接开本机 PTY，不经过服务端 ──
+export global Terminal {
+    in-out property <bool> visible: false;
+    // idle / starting / running / exited / error
+    in-out property <string> status: "idle";
+    in-out property <string> status-text: "未启动";
+    in-out property <string> error: "";
+    in-out property <[TermSpan]> runs: [];
+    in-out property <int> cursor-row: -1;
+    in-out property <int> cursor-col: -1;
+    in-out property <bool> cursor-visible: false;
+    // 终端网格尺寸由 Rust 与解析器/PtySize 保持一致（列数由 Slint 实测字宽动态上报，45/72 行）
+    in-out property <int> cols: 64;
+    in-out property <int> rows: 45;
+    // 键盘展开/收起（键盘内容由公共 Keypad / Keyboard 组件负责）
+    in-out property <bool> kb-open: true;
+    // 回滚历史查看
+    in-out property <bool> scrolled: false;
+    in-out property <bool> new-output: false;
+    in-out property <string> scroll-info: "";
+
+    callback open();
+    callback close();
+    callback reconnect();
+    callback toggle-kb();
+    callback scroll(int);
+    callback scroll-bottom();
+    // Slint 实测等宽字符宽度后上报可容纳列数（按左右 8px 内边距计算），Rust 用来同步解析器/PtySize
+    callback viewport-cols(int);
+}
+
 
 // 深色终端表面配色（局部常量）
 component TerminalCanvas inherits Rectangle {

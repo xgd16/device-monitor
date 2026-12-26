@@ -1,11 +1,44 @@
 // 设置 App（抽屉里的第一个 App）：全屏覆盖层，分组首页 + 子页。
 //
 // 页面编号：0 首页 / 1 显示与外观 / 2 网络与连接 / 3 系统 / 4 电源 / 5 蓝牙 / 6 GPS
-// 页面切换由 Rust settings_app.rs 驱动的 SettingsApp.page；子页返回逻辑也在 Rust。
+// 页面切换由 Rust apps/settings/mod.rs 驱动的 SettingsApp.page；子页返回逻辑也在 Rust。
 // 视觉沿用「台面仪表」：方角、发丝线、主墨、mono 小标题、深/浅主题令牌。
-import { Theme } from "theme.slint";
-import { Sys, Ui, SettingsApp, Wifi, Vpn } from "data.slint";
-import { FlipText, Mono, SheetHead, SegItem, KeyRow } from "widgets.slint";
+import { Theme } from "../theme.slint";
+import { Sys, Ui, Wifi, Vpn } from "../data.slint";
+import { FlipText, Mono, SheetHead, SegItem, KeyRow } from "../widgets.slint";
+
+// ── 设置 App（抽屉里的第一个 App）──
+// 页面编号：0 首页 / 1 显示与外观 / 2 网络与连接 / 3 系统 / 4 电源 / 5 蓝牙 / 6 GPS
+export global SettingsApp {
+    in-out property <bool> visible: false;
+    in-out property <int> page: 0;
+    // 屏幕反转二次确认
+    in-out property <bool> flip-confirm: false;
+    // 系统采集间隔
+    in-out property <bool> refresh-busy: false;
+    in-out property <string> refresh-error: "";
+    // 蓝牙忘记设备二次确认
+    in-out property <bool> bt-confirm: false;
+    in-out property <string> bt-confirm-addr: "";
+    in-out property <string> bt-confirm-name: "";
+
+    callback open();
+    callback close();
+    callback go(int);
+    callback back();
+    callback confirm-flip();
+    callback cancel-flip();
+    callback set-refresh(int);
+    callback bt-refresh();
+    callback bt-scan();
+    callback bt-pair(string);
+    callback bt-connect(string);
+    callback bt-disconnect(string);
+    callback ask-remove-bt(string, string);
+    callback cancel-remove-bt();
+    callback confirm-remove-bt();
+}
+
 import { ListView } from "std-widgets.slint";
 
 // ── 亮度滑块（与旧设置页一致）──

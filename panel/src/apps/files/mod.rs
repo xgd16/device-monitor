@@ -8,7 +8,7 @@
 //!   信息卡、原生多行 TextInput 编辑（保存冲突保护）
 //! - 后台任务：目录加载、缩略图队列、递归复制/移动、粘贴/重命名/删除/压缩/解压/目录大小
 //!
-//! 仅通过 [`crate::files_api::FsBackend`] 访问文件；demo 模式由 `files_demo` 内存树替换。
+//! 仅通过 [`api::FsBackend`] 访问文件；demo 模式由 `demo` 内存树替换。
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -19,14 +19,20 @@ use std::time::{Duration, Instant};
 use slint::platform::{Key, WindowEvent};
 use slint::{Color, ComponentHandle, Image, Model, ModelRc, SharedString, VecModel, Weak};
 
-use crate::files_api::{self, Entry, FsBackend};
-use crate::files_highlight as hl;
-use crate::files_highlight::{Lang, Style};
-use crate::files_ops as ops;
+use super::{AppMeta, PanelApp};
 use crate::runtime::{pause_background_ui, resume_background_ui, spawn_named, tracing_or_log};
 use crate::{
     App, FileAction, FileCrumb, FileHexRow, FilePlace, FilePreview, FilePropRow, FileRow, FileRun, FilesApp, Theme,
 };
+
+mod api;
+mod demo;
+mod highlight;
+mod ops;
+
+use api::{Entry, FsBackend};
+use highlight as hl;
+use highlight::{Lang, Style};
 
 const TEXT_CHUNK: usize = 256 * 1024;
 const EDIT_LIMIT: usize = 1024 * 1024;
@@ -50,7 +56,7 @@ pub(crate) fn demo_mode() -> bool {
 }
 
 fn backend() -> &'static dyn FsBackend {
-    files_api::backend()
+    api::backend()
 }
 
 fn state() -> std::sync::MutexGuard<'static, State> {
@@ -408,9 +414,9 @@ fn close_all_overlays(ui: &App, st: &mut State) {
 
 // ────────────────────────── 初始化 / 回调绑定 ──────────────────────────
 
-pub fn init(app: &App, weak: Weak<App>, demo: bool) {
+fn install(app: &App, weak: Weak<App>, demo: bool) {
     DEMO.store(demo, Ordering::Relaxed);
-    files_api::init_recent();
+    api::init_recent();
 
     {
         let w = weak.clone();
@@ -1117,7 +1123,7 @@ fn open(w: &Weak<App>) {
     if g.get_visible() {
         return;
     }
-    files_api::init_recent();
+    api::init_recent();
     {
         let mut st = state();
         *st = State::new();
@@ -1203,10 +1209,37 @@ fn close(w: &Weak<App>) {
     resume_background_ui(w);
 }
 
-/// 熄屏等外部强制收回。
-pub fn force_close(ui: &App) {
-    if ui.global::<FilesApp>().get_visible() {
-        close(&ui.as_weak());
+/// 统一 App 接口入口（注册表只引用这一项）。
+pub(super) static APP: Files = Files;
+
+pub(crate) struct Files;
+
+impl PanelApp for Files {
+    fn meta(&self) -> AppMeta {
+        AppMeta::new("files", "文件", "本机存储 · 浏览管理", "files")
+    }
+
+    fn init(&self, app: &App, weak: Weak<App>, demo: bool) {
+        install(app, weak, demo);
+    }
+
+    fn is_open(&self, ui: &App) -> bool {
+        ui.global::<FilesApp>().get_visible()
+    }
+
+    fn open(&self, ui: &App) {
+        ui.global::<FilesApp>().invoke_open();
+    }
+
+    fn force_close(&self, ui: &App) {
+        if ui.global::<FilesApp>().get_visible() {
+            close(&ui.as_weak());
+        }
+    }
+
+    fn on_soft_key(&self, ui: &App, key: &str, _ctrl: bool, _alt: bool, _shift: bool) -> bool {
+        keyboard_key(&ui.as_weak(), key);
+        true
     }
 }
 
@@ -1312,7 +1345,7 @@ fn start_load(w: &Weak<App>, ui: &App, path: String, fallbacks: Option<Vec<Strin
     spawn_named("files-load", move || {
         let be = backend();
         let mut last_err = String::new();
-        let mut ok: Option<files_api::ListResult> = None;
+        let mut ok: Option<api::ListResult> = None;
         for cand in &all {
             match be.list(cand) {
                 Ok(l) => {
@@ -1337,7 +1370,7 @@ fn start_load(w: &Weak<App>, ui: &App, path: String, fallbacks: Option<Vec<Strin
     });
 }
 
-fn apply_loaded_list(w: &Weak<App>, ui: &App, list: files_api::ListResult) {
+fn apply_loaded_list(w: &Weak<App>, ui: &App, list: api::ListResult) {
     {
         let mut st = state();
         st.cwd = list.path.clone();
@@ -1346,7 +1379,7 @@ fn apply_loaded_list(w: &Weak<App>, ui: &App, list: files_api::ListResult) {
         st.selection.clear();
         THUMB_GEN.fetch_add(1, Ordering::Relaxed);
         let _ = device_monitor_settings::global().set("files.last_path", &st.cwd);
-        files_api::push_recent(&st.cwd);
+        api::push_recent(&st.cwd);
         let g = ui.global::<FilesApp>();
         g.set_loading(false);
         g.set_error("".into());
@@ -1643,7 +1676,7 @@ fn build_places(cwd: &str) -> Vec<FilePlace> {
             }
         }
     }
-    for p in files_api::recent_paths() {
+    for p in api::recent_paths() {
         if p == cwd || seen.contains(&p) {
             continue;
         }
@@ -4203,7 +4236,7 @@ fn dispatch_special_key(ui: &App, key: Key) {
 }
 
 /// 公共键盘 `input` 变体派发（keyboard.rs 调用）。
-pub(crate) fn keyboard_key(w: &Weak<App>, id: &str) {
+fn keyboard_key(w: &Weak<App>, id: &str) {
     let Some(ui) = w.upgrade() else { return };
     let g = ui.global::<FilesApp>();
     let input_vis = g.get_input_visible();

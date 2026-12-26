@@ -1,7 +1,7 @@
 //! 文件管理 API 客户端与后端抽象。
 //!
 //! 面板不直接操作文件系统，全部通过本机 `/api/files/*` HTTP API；定义 [`FsBackend`]
-//! 便于 macOS `--demo` 用内存文件树替换（见 `files_demo.rs`）。
+//! 便于 macOS `--demo` 用内存文件树替换（见 `demo.rs`）。
 //!
 //! 约定：
 //! - 所有路径参数做 UTF-8 百分号编码（路径常含中文/空格/`#`/`?`）；
@@ -92,7 +92,7 @@ pub trait FsBackend: Send + Sync {
 
 pub fn backend() -> &'static dyn FsBackend {
     static REAL: RealBackend = RealBackend;
-    if crate::files::demo_mode() { crate::files_demo::backend() } else { &REAL }
+    if super::demo_mode() { super::demo::backend() } else { &REAL }
 }
 
 /// UTF-8 百分号编码（unreserved 原样保留，其余 `%XX`）。

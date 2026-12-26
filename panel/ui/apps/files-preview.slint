@@ -4,8 +4,8 @@
 // Slint 用测得的等宽字符宽度摆放；触摸拖动只回调滚动行数。
 // 编辑器使用 Slint 内置多行 TextInput（光标/选区/折行由它负责），公共键盘通过
 // WindowEvent::KeyPressed 注入，保存冲突保护在 Rust。
-import { Theme } from "theme.slint";
-import { FilePreview } from "data.slint";
+import { Theme } from "../theme.slint";
+import { FilePreview } from "files-data.slint";
 
 component FootBtn inherits Rectangle {
     in property <string> label;

@@ -1,8 +1,8 @@
 //! 面板启动与页面装配。
 //!
 //! 仅负责：环境变量/后端选择、初始化设置与主题、注册各页面回调和后台线程。
-//! 具体业务分别位于 `api` / `clock` / `poll` / `wifi` / `vpn` / `settings_app` /
-//! `terminal` / `launcher` 等模块。
+//! 具体业务分别位于 `api` / `clock` / `poll` / `wifi` / `vpn` 等模块，
+//! 抽屉 App 统一放在 `apps/` 下（见 `apps::PanelApp` 接口与注册表）。
 
 use std::time::Duration;
 
@@ -16,8 +16,8 @@ use crate::runtime::{
     UiInEventLoop, begin_ui_transition, init_logging, spawn_named, spawn_screen_watch, tracing_or_log,
 };
 use crate::startup::{preset_touch_matrix, spawn_transition_splash, wait_for_splash_handoff};
-use crate::{App, Launcher, SettingsApp, Sys, Terminal, Theme, Ui, Vpn, Wifi};
-use crate::{demo, files, haptic, keyboard, launcher, settings_app, terminal, vpn, wifi};
+use crate::{App, Sys, Theme, Ui, Vpn, Wifi};
+use crate::{apps, demo, haptic, keyboard, vpn, wifi};
 
 /// 启动面板主循环；初始化失败时记录错误并以非零状态退出。
 pub fn run() {
@@ -338,27 +338,8 @@ fn run_inner() -> Result<(), String> {
         app.global::<Vpn>().invoke_open_vpn();
     }
 
-    // 设置 App（抽屉里的第一个 App）：全屏覆盖层，分组首页 + 子页
-    settings_app::init(&app, weak.clone(), demo);
-    // 终端 App（抽屉里的第二个 App）：面板进程内直接开本机 PTY + root login shell
-    terminal::init(&app, weak.clone(), demo);
-    // 文件管理 App（抽屉里的第三个 App）：本机文件浏览/操作/预览/编辑
-    files::init(&app, weak.clone(), demo);
-    if demo && std::env::args().any(|a| a == "--files") {
-        app.global::<crate::FilesApp>().invoke_open();
-    }
-
-    // 底部上滑「功能」抽屉：App 宫格（首个 App = 设置）
-    launcher::init(&app, weak.clone(), demo);
-    if demo && std::env::args().any(|a| a == "--launcher") {
-        app.global::<Launcher>().set_visible(true);
-    }
-    if demo && std::env::args().any(|a| a == "--settings") {
-        app.global::<SettingsApp>().invoke_open();
-    }
-    if demo && std::env::args().any(|a| a == "--terminal") {
-        app.global::<Terminal>().invoke_open();
-    }
+    // 抽屉 App 统一注册：初始化各 App 回调、功能抽屉、演示直达（--<app-id>）与物理键盘分发
+    apps::init(&app, weak.clone(), demo);
 
     if demo {
         demo::spawn_demo(weak.clone());

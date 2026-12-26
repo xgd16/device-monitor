@@ -16,6 +16,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use slint::{ComponentHandle, Model, SharedString, Weak};
 
+use super::{AppMeta, PanelApp};
 use crate::api::{fetch_json_timeout, post_json};
 use crate::config::BASE;
 use crate::poll::{apply_bluetooth_value, apply_gps, apply_sys_info};
@@ -47,7 +48,7 @@ impl BtAction {
     }
 }
 
-pub fn init(app: &App, weak: Weak<App>, demo: bool) {
+fn install(app: &App, weak: Weak<App>, demo: bool) {
     DEMO.store(demo, Ordering::SeqCst);
     {
         let w = weak.clone();
@@ -210,13 +211,35 @@ fn do_close(ui: &App) {
     begin_ui_transition(&ui.as_weak());
 }
 
-/// 熄屏等外部强制收回（screen-watch 调用）。
-pub fn force_close(ui: &App) {
-    if ui.global::<SettingsApp>().get_visible() {
-        do_close(ui);
-        let sys = ui.global::<Sys>();
-        sys.set_bt_scanning(false);
-        sys.set_bt_busy_addr("".into());
+/// 统一 App 接口入口（注册表只引用这一项）。
+pub(super) static APP: Settings = Settings;
+
+pub(crate) struct Settings;
+
+impl PanelApp for Settings {
+    fn meta(&self) -> AppMeta {
+        AppMeta::new("settings", "设置", "显示 · 网络 · 系统", "settings")
+    }
+
+    fn init(&self, app: &App, weak: Weak<App>, demo: bool) {
+        install(app, weak, demo);
+    }
+
+    fn is_open(&self, ui: &App) -> bool {
+        ui.global::<SettingsApp>().get_visible()
+    }
+
+    fn open(&self, ui: &App) {
+        ui.global::<SettingsApp>().invoke_open();
+    }
+
+    fn force_close(&self, ui: &App) {
+        if ui.global::<SettingsApp>().get_visible() {
+            do_close(ui);
+            let sys = ui.global::<Sys>();
+            sys.set_bt_scanning(false);
+            sys.set_bt_busy_addr("".into());
+        }
     }
 }
 

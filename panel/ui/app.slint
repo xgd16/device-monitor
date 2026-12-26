@@ -1,17 +1,15 @@
 // 面板壳层：固定竖屏 540x1170 逻辑分辨率（SLINT_SCALE_FACTOR=2 → 物理 1080x2340）。
 // 结构：顶栏（状态/主机/时钟/模式选择器）+ 翻页容器（滑动切换）+ 底栏（IP/收发/页标/主题）。
 import { Theme } from "theme.slint";
-import { Sys, Clk, Ui, Keypad, Vpn, Wifi, Launcher, SettingsApp, Terminal, FilesApp, FilePreview } from "data.slint";
+import { Sys, Clk, Ui, Keypad, Vpn, Wifi } from "data.slint";
 import { FlipClock, LiveDot, Mono, Tick, WifiSignal } from "widgets.slint";
 import { PageSystem } from "page-system.slint";
 import { PageToken } from "page-token.slint";
 import { PageClock } from "page-clock.slint";
 import { WifiOverlay } from "wifi.slint";
 import { VpnOverlay } from "vpn.slint";
-import { LauncherSheet } from "launcher.slint";
-import { SettingsAppView } from "settings-app.slint";
-import { TerminalAppView } from "terminal-app.slint";
-import { FilesAppView } from "files-app.slint";
+import { Launcher, LauncherSheet } from "apps/launcher.slint";
+import { AppHost, AppHub } from "apps/host.slint";
 
 // 电源确认层按钮：filled=true 为实底主操作，false 为次级「取消」。
 component DialogBtn inherits Rectangle {
@@ -172,8 +170,13 @@ component PowerDialog inherits Rectangle {
 
 // Rust 侧要访问的全局与结构体必须从主文件 re-export
 export { Theme } from "theme.slint";
-export { Sys, Clk, Ui, Tok, Vpn, Wifi, Launcher, SettingsApp, Terminal, Keypad, FilesApp, FilePreview } from "data.slint";
-export { CoreRow, ThermalRow, ProcRow, SvcRow, RankRow, ChanRow, KeyRow, CityRow, ProgRow, WifiRow, VpnNode, LauncherApp, KeyCap, KbPopupItem, FileRow, FilePlace, FileCrumb, FileAction, FilePropRow, FileRun, FileHexRow } from "data.slint";
+export { Sys, Clk, Ui, Tok, Vpn, Wifi, Keypad } from "data.slint";
+export { CoreRow, ThermalRow, ProcRow, SvcRow, RankRow, ChanRow, KeyRow, CityRow, ProgRow, WifiRow, VpnNode, KeyCap, KbPopupItem } from "data.slint";
+export { Launcher, LauncherApp } from "apps/launcher.slint";
+export { AppHub } from "apps/host.slint";
+export { SettingsApp } from "apps/settings.slint";
+export { Terminal, TermSpan } from "apps/terminal.slint";
+export { FilesApp, FilePreview, FileRow, FilePlace, FileCrumb, FileAction, FilePropRow, FileRun, FileHexRow } from "apps/files-data.slint";
 
 export component App inherits Window {
     width: 540px;
@@ -204,24 +207,6 @@ export component App inherits Window {
         duration: 300ms;
         easing: ease-out;
     }
-    // 设置 App 淡入淡出 + 面板上滑
-    property <float> settings-presence: SettingsApp.visible ? 1.0 : 0.0;
-    animate settings-presence {
-        duration: 240ms;
-        easing: ease-out;
-    }
-    // 终端 App 淡入淡出 + 面板上滑
-    property <float> terminal-presence: Terminal.visible ? 1.0 : 0.0;
-    animate terminal-presence {
-        duration: 240ms;
-        easing: ease-out;
-    }
-    // 文件管理 App 淡入淡出 + 面板上滑
-    property <float> files-presence: FilesApp.visible ? 1.0 : 0.0;
-    animate files-presence {
-        duration: 240ms;
-        easing: ease-out;
-    }
 
     FocusScope {
         width: 100%;
@@ -230,16 +215,13 @@ export component App inherits Window {
             self.focus();
         }
         key-pressed(e) => {
-            // 终端打开时物理键盘输入转给终端（方向键/Tab/Backspace/可打印字符等）
-            if (Terminal.visible) {
-                Terminal.hardware-key(e.text, e.modifiers.control, e.modifiers.alt);
+            // 任意抽屉 App 打开时统一走 AppHub：Rust 按注册表分发（终端 → PTY，其余吞掉）
+            if (app-host.active) {
+                AppHub.hardware-key(e.text, e.modifiers.control, e.modifiers.alt);
                 return accept;
             }
-            if (FilesApp.visible) {
-                return accept;
-            }
-            // 电源确认层 / WiFi / 代理弹窗 / 功能抽屉 / 设置 App 打开时吞掉所有按键，避免方向键在背后切页
-            if (Ui.power-pending != "" || Wifi.visible || Vpn.visible || Launcher.visible || SettingsApp.visible) {
+            // 电源确认层 / WiFi / 代理弹窗 / 功能抽屉打开时吞掉所有按键，避免方向键在背后切页
+            if (Ui.power-pending != "" || Wifi.visible || Vpn.visible || Launcher.visible) {
                 return accept;
             }
             if (e.text == Key.RightArrow) {
@@ -442,10 +424,7 @@ export component App inherits Window {
                         && root.vpn-presence <= 0.001
                         && root.power-presence <= 0.001
                         && !Launcher.visible
-                        && !SettingsApp.visible
-                        && !Terminal.visible
-                        && !FilesApp.visible
-                        && !FilePreview.visible
+                        && !app-host.active
                         && !Wifi.visible
                         && !Vpn.visible
                         && Ui.power-pending == "";
@@ -604,46 +583,12 @@ export component App inherits Window {
             }
         }
 
-        // ── 设置 App：抽屉里的第一个 App，全屏覆盖；WiFi/代理/电源层在其上 ──
-        Rectangle {
+        // ── 抽屉 App 覆盖层（设置 / 终端 / 文件）：统一由 apps/host.slint 挂载与管理 ──
+        app-host := AppHost {
             x: 0px;
             y: 0px;
             width: 100%;
             height: 100%;
-            visible: root.settings-presence > 0.001 || SettingsApp.visible;
-            SettingsAppView {
-                x: 0px;
-                y: (1.0 - root.settings-presence) * 18px;
-                presence: root.settings-presence;
-            }
-        }
-
-        // ── 终端 App：抽屉里的第二个 App，全屏覆盖（本机 PTY，不经过服务端）──
-        Rectangle {
-            x: 0px;
-            y: 0px;
-            width: 100%;
-            height: 100%;
-            visible: root.terminal-presence > 0.001 || Terminal.visible;
-            TerminalAppView {
-                x: 0px;
-                y: (1.0 - root.terminal-presence) * 18px;
-                presence: root.terminal-presence;
-            }
-        }
-
-        // ── 文件管理 App：抽屉里的第三个 App，全屏覆盖 ──
-        Rectangle {
-            x: 0px;
-            y: 0px;
-            width: 100%;
-            height: 100%;
-            visible: root.files-presence > 0.001 || FilesApp.visible;
-            FilesAppView {
-                x: 0px;
-                y: (1.0 - root.files-presence) * 18px;
-                presence: root.files-presence;
-            }
         }
 
         // ── 电源确认层：盖住页面/底栏/滑动切页 ──

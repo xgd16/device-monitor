@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::files_api::{DirSize, Entry, FsBackend, ListResult, ReadResult, SizeScanStatus};
+use super::api::{DirSize, Entry, FsBackend, ListResult, ReadResult, SizeScanStatus};
 
 #[derive(Clone)]
 enum Node {

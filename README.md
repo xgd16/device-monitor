@@ -265,7 +265,7 @@ pnpm dev
 
 物理屏显示由独立进程 `panel/` 承担（Slint + Skia Vulkan，直驱 KMS，固定竖屏 540×1170），经本机 REST 轮询服务端数据，触摸交互（切页 / 滑动 / 底栏主题 / 底部上滑打开功能抽屉）：
 
-底栏向上滑可拉出「功能抽屉」（`panel/ui/launcher.slint` + `panel/src/launcher.rs`）：3 列 App 宫格，首个 App 为「设置」（`panel/ui/settings-app.slint` + `panel/src/settings_app.rs`），第二个为「终端」（`panel/ui/terminal-app.slint` + `panel/src/terminal.rs` + `terminal_parser.rs`）。设置移入抽屉后，主界面横向翻页为 3 页（系统监控 / Token 用量 / 时钟）。
+底栏向上滑可拉出「功能抽屉」（`panel/ui/apps/launcher.slint` + `panel/src/apps/launcher.rs`，App 统一接口与注册表在 `panel/src/apps/mod.rs` 的 `PanelApp` + `REGISTRY`，视图挂载在 `panel/ui/apps/host.slint`）：3 列 App 宫格，首个 App 为「设置」（`panel/ui/apps/settings.slint` + `panel/src/apps/settings/mod.rs`），第二个为「终端」（`panel/ui/apps/terminal.slint` + `panel/src/apps/terminal/{mod,parser}.rs`），第三个为「文件」（`panel/ui/apps/files-{data,app,preview}.slint` + `panel/src/apps/files/{mod,api,demo,highlight,ops}.rs`）。新增 App 只需在 `panel/src/apps/<id>/` 实现 `PanelApp` 并加入 `REGISTRY`，Slint 侧放 `panel/ui/apps/` 并在 `host.slint` 挂载；设置移入抽屉后，主界面横向翻页为 3 页（系统监控 / Token 用量 / 时钟）。
 
 终端 App 直接在面板进程内用 `portable-pty` 打开本机 PTY（不经过 `/ws/terminal`）：默认启动 root login shell（`/bin/bash -l`，`HOME=/root`），自研 VT 解析器（光标/擦除/滚动区/SGR 16/256/真彩色/主备屏/DECCKM/DEC Special Graphics/OSC 跳过/DSR 响应），`TermSpan` 合段渲染 + 常亮块光标，主屏 1000 行回滚；键盘展开 45 行 / 收起 72 行并发 `TIOCSWINSZ`；列数按实测字宽自适应（左对齐 8px 内边距）；打开期间暂停后台 UI 更新；返回或熄屏结束整个 shell 进程组。
 

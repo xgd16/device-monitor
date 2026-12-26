@@ -1,0 +1,86 @@
+// 抽屉 App 宿主：统一挂载所有 App 覆盖层、淡入淡出与物理键盘转发。
+//
+// 新增 App 时：
+//   · 在 panel/ui/apps/ 放该 App 的视图/数据全局（可参考 files-data.slint + files-app.slint）
+//   · 在本文件 import，并把覆盖层加进 AppHost、把 visible 加进 active 表达式
+// 其余壳层（app.slint）无需改动。
+
+import { SettingsApp, SettingsAppView } from "settings.slint";
+import { Terminal, TerminalAppView } from "terminal.slint";
+import { FilesApp } from "files-data.slint";
+import { FilesAppView } from "files-app.slint";
+
+// 物理键盘统一入口：app.slint 在任意 App 打开时调用一次，
+// Rust 侧 apps/mod.rs 按注册表中打开中的 App 分发（终端 → PTY，其余 App 默认吞掉）。
+export global AppHub {
+    callback hardware-key(string, bool, bool);
+}
+
+export component AppHost inherits Rectangle {
+    // 是否有任意 App 打开：用于物理键盘吞键与主界面手势门控
+    out property <bool> active: SettingsApp.visible || Terminal.visible || FilesApp.visible;
+
+    width: 100%;
+    height: 100%;
+
+    // 设置 App 淡入淡出 + 面板上滑
+    property <float> settings-presence: SettingsApp.visible ? 1.0 : 0.0;
+    animate settings-presence {
+        duration: 240ms;
+        easing: ease-out;
+    }
+    // 终端 App 淡入淡出 + 面板上滑
+    property <float> terminal-presence: Terminal.visible ? 1.0 : 0.0;
+    animate terminal-presence {
+        duration: 240ms;
+        easing: ease-out;
+    }
+    // 文件管理 App 淡入淡出 + 面板上滑
+    property <float> files-presence: FilesApp.visible ? 1.0 : 0.0;
+    animate files-presence {
+        duration: 240ms;
+        easing: ease-out;
+    }
+
+    // ── 设置 App：全屏覆盖；WiFi/代理/电源层在其上 ──
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        visible: root.settings-presence > 0.001 || SettingsApp.visible;
+        SettingsAppView {
+            x: 0px;
+            y: (1.0 - root.settings-presence) * 18px;
+            presence: root.settings-presence;
+        }
+    }
+
+    // ── 终端 App：全屏覆盖（本机 PTY，不经过服务端）──
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        visible: root.terminal-presence > 0.001 || Terminal.visible;
+        TerminalAppView {
+            x: 0px;
+            y: (1.0 - root.terminal-presence) * 18px;
+            presence: root.terminal-presence;
+        }
+    }
+
+    // ── 文件管理 App：全屏覆盖 ──
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        visible: root.files-presence > 0.001 || FilesApp.visible;
+        FilesAppView {
+            x: 0px;
+            y: (1.0 - root.files-presence) * 18px;
+            presence: root.files-presence;
+        }
+    }
+}

@@ -16,11 +16,14 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use portable_pty::{ChildKiller, CommandBuilder, PtyPair, PtySize, native_pty_system};
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel, Weak};
+use slint::{ComponentHandle, ModelRc, VecModel, Weak};
 
+use super::{AppMeta, PanelApp};
 use crate::runtime::{begin_ui_transition, pause_background_ui, resume_background_ui, sync_model, tracing_or_log};
-use crate::terminal_parser::{TermSnapshot, TerminalParser};
 use crate::{App, TermSpan, Terminal};
+
+mod parser;
+use parser::{TermSnapshot, TerminalParser};
 
 /// 列数由 Slint 实测字宽后通过 `Terminal.viewport-cols` 上报（不同字体/字号下自适应，
 /// 避免写死列数导致右侧裁列）；这里只保留打开瞬间的保守兜底列数。
@@ -58,7 +61,7 @@ static ACTIVE: Mutex<Option<Active>> = Mutex::new(None);
 static NEXT_GEN: AtomicU64 = AtomicU64::new(1);
 static ACTIVE_GEN: AtomicU64 = AtomicU64::new(0);
 
-pub fn init(app: &App, weak: Weak<App>, _demo: bool) {
+fn install(app: &App, weak: Weak<App>, _demo: bool) {
     {
         let w = weak.clone();
         app.global::<Terminal>().on_open(move || open(&w));
@@ -82,12 +85,6 @@ pub fn init(app: &App, weak: Weak<App>, _demo: bool) {
     {
         let w = weak.clone();
         app.global::<Terminal>().on_scroll_bottom(move || scroll_bottom(&w));
-    }
-    {
-        let w = weak.clone();
-        app.global::<Terminal>().on_hardware_key(move |text: SharedString, ctrl: bool, alt: bool| {
-            hardware_key(&w, text.as_str(), ctrl, alt);
-        });
     }
     {
         let w = weak.clone();
@@ -164,10 +161,52 @@ fn close(w: &Weak<App>) {
     resume_background_ui(w);
 }
 
-/// 熄屏等外部强制收回。
-pub fn force_close(ui: &App) {
-    if ui.global::<Terminal>().get_visible() {
-        close(&ui.as_weak());
+/// 统一 App 接口入口（注册表只引用这一项）。
+pub(super) static APP: TerminalApp = TerminalApp;
+
+pub(crate) struct TerminalApp;
+
+impl PanelApp for TerminalApp {
+    fn meta(&self) -> AppMeta {
+        AppMeta::new("terminal", "终端", "本机 Shell · root PTY", "terminal")
+    }
+
+    fn init(&self, app: &App, weak: Weak<App>, demo: bool) {
+        install(app, weak, demo);
+    }
+
+    fn is_open(&self, ui: &App) -> bool {
+        ui.global::<Terminal>().get_visible()
+    }
+
+    fn open(&self, ui: &App) {
+        ui.global::<Terminal>().invoke_open();
+    }
+
+    fn force_close(&self, ui: &App) {
+        if ui.global::<Terminal>().get_visible() {
+            close(&ui.as_weak());
+        }
+    }
+
+    fn on_soft_key(&self, ui: &App, key: &str, ctrl: bool, alt: bool, shift: bool) -> bool {
+        let g = ui.global::<Terminal>();
+        if !g.get_visible() || !g.get_kb_open() {
+            return false;
+        }
+        if key == "Hide" {
+            toggle_kb(&ui.as_weak());
+            return true;
+        }
+        if g.get_status() != "running" {
+            return false;
+        }
+        keyboard_key(&ui.as_weak(), key, ctrl, alt, shift);
+        true
+    }
+
+    fn on_hardware_key(&self, ui: &App, text: &str, ctrl: bool, alt: bool) {
+        hardware_key(&ui.as_weak(), text, ctrl, alt);
     }
 }
 
@@ -429,7 +468,7 @@ fn apply_snapshot(ui: &App, snap: TermSnapshot) {
     g.set_scroll_info(snap.scroll_info.into());
 }
 
-pub(crate) fn toggle_kb(w: &Weak<App>) {
+fn toggle_kb(w: &Weak<App>) {
     let Some(ui) = w.upgrade() else { return };
     let g = ui.global::<Terminal>();
     let open = !g.get_kb_open();
@@ -648,7 +687,7 @@ fn encode_key(key: &str, mods: KeyMods, app_cursor: bool) -> Vec<u8> {
 }
 
 /// 公共键盘（`keyboard.rs`）派发过来的终端语义键：按键名 + 修饰键状态。
-pub(crate) fn keyboard_key(w: &Weak<App>, key: &str, ctrl: bool, alt: bool, shift: bool) {
+fn keyboard_key(w: &Weak<App>, key: &str, ctrl: bool, alt: bool, shift: bool) {
     let Some(ui) = w.upgrade() else { return };
     if ui.global::<Terminal>().get_status() != "running" {
         return;
