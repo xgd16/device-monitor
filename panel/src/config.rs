@@ -27,6 +27,8 @@ pub(crate) const MACOS_TEXT_NUDGE: f32 = 0.25;
 /// 西安坐标（与旧 `screen/clock.rs` 一致）。
 pub(crate) const LAT: f64 = 34.3416;
 pub(crate) const LON: f64 = 108.9398;
+/// 西安当地时区（中国无夏令时，固定 UTC+8）；不依赖运行机器 Local 时区，CI/预览/设备结果一致。
+pub(crate) const TZ_OFFSET_HOURS: f64 = 8.0;
 pub(crate) const SUN_H0_DEG: f64 = -0.833;
 
 /// 亮度下限（%）：2% ≈ 41/2047，仍可见；再低在强光下等于黑屏，且触摸再也调不回来。

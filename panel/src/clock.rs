@@ -8,7 +8,7 @@ use serde_json::Value;
 use slint::{ComponentHandle, Weak};
 use std::sync::atomic::Ordering;
 
-use crate::config::{LAT, LON, SUN_H0_DEG, TPS_H, TPS_POINTS, TPS_W};
+use crate::config::{LAT, LON, SUN_H0_DEG, TPS_H, TPS_POINTS, TPS_W, TZ_OFFSET_HOURS};
 use crate::format::polyline;
 use crate::runtime::{
     TPS_SEQ, TPS_SEQ_DONE, TPS_STREAMS, TPS_WIN, UiInEventLoop, spawn_named, sync_model, ui_background_paused,
@@ -59,8 +59,7 @@ fn sun_times(date: NaiveDate) -> Option<(f64, f64)> {
         return None;
     }
     let omega = cos_omega.acos() / DEG;
-    let tz = Local::now().offset().local_minus_utc() as f64 / 3600.0;
-    let to_local = |j: f64| ((j + 0.5 + tz / 24.0).rem_euclid(1.0)) * 24.0;
+    let to_local = |j: f64| ((j + 0.5 + TZ_OFFSET_HOURS / 24.0).rem_euclid(1.0)) * 24.0;
     Some((to_local(j_transit - omega / 360.0), to_local(j_transit + omega / 360.0)))
 }
 
@@ -75,8 +74,7 @@ fn solar_noon(date: NaiveDate) -> Option<f64> {
         let c = 1.9148 * (m * DEG).sin() + 0.0200 * (2.0 * m * DEG).sin() + 0.0003 * (3.0 * m * DEG).sin();
         let lambda = (m + c + 180.0 + 102.9372).rem_euclid(360.0);
         let j_transit = 2_451_545.0 + j_star + 0.0053 * (m * DEG).sin() - 0.0069 * (2.0 * lambda * DEG).sin();
-        let tz = Local::now().offset().local_minus_utc() as f64 / 3600.0;
-        ((j_transit + 0.5 + tz / 24.0).rem_euclid(1.0)) * 24.0
+        ((j_transit + 0.5 + TZ_OFFSET_HOURS / 24.0).rem_euclid(1.0)) * 24.0
     })
 }
 
