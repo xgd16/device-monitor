@@ -1237,8 +1237,10 @@ pub fn decode_fallback(bytes: &[u8]) -> Option<(String, String)> {
     if bytes.starts_with(&[0xFF, 0xFE]) && bytes.len() >= 2 {
         let s = String::from_utf16_lossy(
             &bytes[2..bytes.len() / 2 * 2]
-                .chunks_exact(2)
-                .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|c| u16::from_le_bytes(*c))
                 .collect::<Vec<_>>(),
         );
         return Some((s, "UTF-16LE".into()));
@@ -1246,8 +1248,10 @@ pub fn decode_fallback(bytes: &[u8]) -> Option<(String, String)> {
     if bytes.starts_with(&[0xFE, 0xFF]) && bytes.len() >= 2 {
         let s = String::from_utf16_lossy(
             &bytes[2..bytes.len() / 2 * 2]
-                .chunks_exact(2)
-                .map(|c| u16::from_be_bytes([c[0], c[1]]))
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|c| u16::from_be_bytes(*c))
                 .collect::<Vec<_>>(),
         );
         return Some((s, "UTF-16BE".into()));
@@ -1259,13 +1263,13 @@ pub fn decode_fallback(bytes: &[u8]) -> Option<(String, String)> {
         let pairs = bytes.len() / 2;
         if odd_nul * 10 > pairs * 6 && even_nul * 10 < pairs {
             let s = String::from_utf16_lossy(
-                &bytes.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect::<Vec<_>>(),
+                &bytes.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect::<Vec<_>>(),
             );
             return Some((s, "UTF-16LE".into()));
         }
         if even_nul * 10 > pairs * 6 && odd_nul * 10 < pairs {
             let s = String::from_utf16_lossy(
-                &bytes.chunks_exact(2).map(|c| u16::from_be_bytes([c[0], c[1]])).collect::<Vec<_>>(),
+                &bytes.as_chunks::<2>().0.iter().map(|c| u16::from_be_bytes(*c)).collect::<Vec<_>>(),
             );
             return Some((s, "UTF-16BE".into()));
         }
