@@ -7,7 +7,7 @@
 //   · 所有触控目标 ≥ 40px，列表用 ListView 原生惯性滚动 + 右侧 2px 自绘滚动指示；
 //   · 点击空白 / 关闭键退回，点节点立即切换（成功即收起，底层 VPN 行下一次 overview 自动校正）。
 //
-// 几何：横竖屏共用一套顶部节奏（标题/模式/列表头），只有面板宽高和行高随 Ui.portrait 切换。
+// 几何：竖屏固定顶部节奏（标题/模式/列表头）与 508x940 面板。
 import { Theme } from "theme.slint";
 import { Ui, Vpn } from "data.slint";
 import { ListView } from "std-widgets.slint";
@@ -32,12 +32,17 @@ component VpnModeSeg inherits Rectangle {
         horizontal-alignment: TextHorizontalAlignment.center;
         vertical-alignment: TextVerticalAlignment.center;
     }
-    if root.selected : Rectangle {
+    Rectangle {
         x: 14px;
         y: parent.height - 3px;
         width: parent.width - 28px;
         height: 3px;
         background: Theme.emphasis;
+        opacity: root.selected ? 1.0 : 0.0;
+        animate opacity {
+            duration: 160ms;
+            easing: ease-out;
+        }
     }
     ta := TouchArea {
         enabled: !Vpn.busy && !Vpn.loading && !Vpn.testing;
@@ -46,6 +51,10 @@ component VpnModeSeg inherits Rectangle {
         }
     }
     opacity: (Vpn.busy || Vpn.loading || Vpn.testing) ? 0.55 : (ta.pressed ? 0.80 : 1.0);
+    animate opacity {
+        duration: 140ms;
+        easing: ease-out;
+    }
 }
 
 // 节点 / 策略组行：左侧名称，右侧副文案；当前项行底 + 左主墨条。
@@ -87,7 +96,7 @@ component VpnRow inherits Rectangle {
         width: parent.width * 0.50;
         height: parent.height;
         text: root.label;
-        font-size: Ui.portrait ? 12.5px : 11.5px;
+        font-size: 12.5px;
         font-weight: (root.current || root.is-group) ? 700 : 600;
         color: root.current ? Theme.emphasis : Theme.fg;
         font-family: Theme.font-body;
@@ -100,7 +109,7 @@ component VpnRow inherits Rectangle {
         width: parent.width * 0.305;
         height: parent.height;
         text: root.detail;
-        font-size: Ui.portrait ? 9px : 8.5px;
+        font-size: 9px;
         color: root.current ? Theme.success : Theme.muted;
         font-family: Theme.font-body;
         overflow: elide;
@@ -114,7 +123,7 @@ component VpnRow inherits Rectangle {
         width: parent.width * 0.165 - 18px;
         height: parent.height;
         text: root.delay-str;
-        font-size: Ui.portrait ? 10px : 9.5px;
+        font-size: 10px;
         color: root.delay-tint;
         font-family: Theme.font-mono;
         horizontal-alignment: TextHorizontalAlignment.right;
@@ -127,25 +136,33 @@ component VpnRow inherits Rectangle {
         }
     }
     opacity: ((Vpn.busy || Vpn.testing) ? 0.55 : 1.0) * (ta.pressed ? 0.75 : 1.0);
+    animate opacity {
+        duration: 140ms;
+        easing: ease-out;
+    }
 }
 
 export component VpnOverlay inherits Rectangle {
     width: 100%;
     height: 100%;
 
-    property <length> pad: Ui.portrait ? 22px : 24px;
-    property <length> sw: Ui.portrait ? 508px : 900px;
-    property <length> sh: Ui.portrait ? 940px : 492px;
+    // 打开/关闭淡入淡出 + 面板 18px 上滑：presence 由 App 侧动画驱动，外层 Clip 负责收起
+    in property <float> presence: 1.0;
+    opacity: root.presence;
+
+    property <length> pad: 22px;
+    property <length> sw: 508px;
+    property <length> sh: 940px;
     property <length> seg-w: (root.sw - root.pad * 2) / 3;
-    property <length> row-h: Ui.portrait ? 46px : 40px;
-    property <length> foot-h: Ui.portrait ? 46px : 34px;
-    property <length> title-y: Ui.portrait ? 34px : 26px;
-    property <length> sub-y: Ui.portrait ? 66px : 56px;
-    property <length> mode-label-y: Ui.portrait ? 92px : 76px;
-    property <length> mode-y: Ui.portrait ? 108px : 90px;
-    property <length> line-y: Ui.portrait ? 158px : 136px;
-    property <length> list-head-y: Ui.portrait ? 166px : 140px;
-    property <length> list-y: Ui.portrait ? 196px : 170px;
+    property <length> row-h: 46px;
+    property <length> foot-h: 46px;
+    property <length> title-y: 34px;
+    property <length> sub-y: 66px;
+    property <length> mode-label-y: 92px;
+    property <length> mode-y: 108px;
+    property <length> line-y: 158px;
+    property <length> list-head-y: 166px;
+    property <length> list-y: 196px;
 
     // ── 遮罩：点空白关闭（切换中不可关，避免把结果藏在背后）──
     Rectangle {
@@ -170,7 +187,7 @@ export component VpnOverlay inherits Rectangle {
     // ── 面板 ──
     Rectangle {
         x: (root.width - root.sw) / 2;
-        y: (root.height - root.sh) / 2;
+        y: (root.height - root.sh) / 2 + (1.0 - root.presence) * 18px;
         width: root.sw;
         height: root.sh;
         // 深色主题下 card 与面板底都是纯黑；弹窗用 card-alt 抬起一层，避免和遮罩糊成一片
@@ -197,7 +214,7 @@ export component VpnOverlay inherits Rectangle {
 
         Text {
             x: root.pad;
-            y: Ui.portrait ? 14px : 12px;
+            y: 14px;
             height: 14px;
             text: "PROXY CONTROL · MIHOMO";
             font-size: 8.5px;
@@ -238,15 +255,19 @@ export component VpnOverlay inherits Rectangle {
                 }
             }
             opacity: close-ta.pressed ? 0.65 : 1.0;
+            animate opacity {
+                duration: 140ms;
+                easing: ease-out;
+            }
         }
 
         Text {
             x: root.pad;
             y: root.title-y;
             width: parent.width - root.pad * 2 - 48px;
-            height: Ui.portrait ? 30px : 28px;
+            height: 30px;
             text: "节点与运行模式";
-            font-size: Ui.portrait ? 21px : 20px;
+            font-size: 21px;
             font-weight: 700;
             color: Theme.emphasis;
             font-family: Theme.font-body;
@@ -353,7 +374,7 @@ export component VpnOverlay inherits Rectangle {
         Text {
             x: root.pad;
             y: root.list-head-y;
-            width: parent.width - root.pad * 2 - 112px;
+            width: parent.width - root.pad * 2 - 200px;
             height: 26px;
             text: Vpn.mode == "direct" ? "直连模式" : ("节点组 · " + Vpn.group);
             font-size: 9px;
@@ -361,6 +382,42 @@ export component VpnOverlay inherits Rectangle {
             font-family: Theme.font-body;
             overflow: elide;
             vertical-alignment: TextVerticalAlignment.center;
+        }
+        // 更新订阅：后台 worker 执行，最长约 1 分钟；期间按钮切「更新中…」
+        Rectangle {
+            x: parent.width - root.pad - 190px;
+            y: root.list-head-y - 2px;
+            width: 86px;
+            height: 26px;
+            border-radius: 3px;
+            background: Vpn.updating ? Theme.track : transparent;
+            border-width: 1px;
+            border-color: Vpn.updating ? Theme.warning.with-alpha(0.55) : Theme.border;
+            Text {
+                x: 0px;
+                y: Theme.text-nudge;
+                width: 100%;
+                height: 100%;
+                text: Vpn.updating ? "更新中…" : "更新订阅";
+                font-size: 9px;
+                font-weight: 700;
+                color: Vpn.updating ? Theme.warning : Theme.fg;
+                font-family: Theme.font-body;
+                horizontal-alignment: TextHorizontalAlignment.center;
+                vertical-alignment: TextVerticalAlignment.center;
+                overflow: elide;
+            }
+            up-ta := TouchArea {
+                enabled: !Vpn.busy && !Vpn.testing && !Vpn.updating && !Vpn.loading;
+                clicked => {
+                    Vpn.update-subscription();
+                }
+            }
+            opacity: up-ta.pressed ? 0.65 : 1.0;
+            animate opacity {
+                duration: 140ms;
+                easing: ease-out;
+            }
         }
         // 测试延迟：mihomo 并发测整个策略组，结果回填并重排
         if Vpn.mode != "direct" && Vpn.group != "" : Rectangle {
@@ -392,6 +449,10 @@ export component VpnOverlay inherits Rectangle {
                 }
             }
             opacity: test-ta.pressed ? 0.65 : 1.0;
+            animate opacity {
+                duration: 140ms;
+                easing: ease-out;
+            }
         }
 
         // ── 节点列表（ListView 自带触摸惯性滚动）──
@@ -481,9 +542,15 @@ export component VpnOverlay inherits Rectangle {
             height: root.foot-h - 12px;
             text: Vpn.busy
                 ? "正在切换，请稍候…"
-                : (Vpn.testing ? "正在测试延迟，约 3–5 秒…" : "点节点立即切换 · 点空白处关闭");
+                : (Vpn.testing
+                    ? "正在测试延迟，约 3–5 秒…"
+                    : (Vpn.updating
+                        ? "正在更新订阅，最长约 1 分钟…"
+                        : (Vpn.update-msg != "" ? Vpn.update-msg : "点节点立即切换 · 点空白处关闭")));
             font-size: 8.5px;
-            color: (Vpn.busy || Vpn.testing) ? Theme.warning : Theme.muted;
+            color: (Vpn.busy || Vpn.testing || Vpn.updating)
+                ? Theme.warning
+                : (Vpn.update-msg != "" ? Theme.info : Theme.muted);
             font-family: Theme.font-body;
             overflow: elide;
             vertical-alignment: TextVerticalAlignment.center;
@@ -517,6 +584,10 @@ export component VpnOverlay inherits Rectangle {
                 }
             }
             opacity: retry-ta.pressed ? 0.65 : 1.0;
+            animate opacity {
+                duration: 140ms;
+                easing: ease-out;
+            }
         }
     }
 }

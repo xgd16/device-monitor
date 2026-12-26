@@ -28,8 +28,6 @@ pub fn db_path() -> String {
 // ── key 常量 ─────────────────────────────────────────────────────────
 
 pub const KEY_REFRESH_SECS: &str = "ui.refresh_secs";
-pub const KEY_ROTATION: &str = "display.rotation";
-pub const KEY_ORIENTATION: &str = "display.orientation";
 pub const KEY_FLIP: &str = "display.flip";
 pub const KEY_BRIGHTNESS: &str = "display.brightness";
 pub const KEY_THEME: &str = "display.theme";
@@ -49,24 +47,14 @@ pub const KEY_BATTERY_DISCHARGE: &str = "battery.discharge";
 pub const REFRESH_CHOICES: &[u64] = &[1, 3, 5, 10];
 pub const DEFAULT_REFRESH_SECS: u64 = 5;
 
-/// 横屏朝向标识。存字符串，避免以后加反射/新朝向时数字含义漂移。
-pub const ROTATION_CHOICES: &[&str] = &["rot90", "rot270"];
-pub const DEFAULT_ROTATION: &str = "rot90";
-
-/// 物理摆位：横屏（默认）或竖屏。
-pub const ORIENTATION_CHOICES: &[&str] = &["landscape", "portrait"];
-pub const DEFAULT_ORIENTATION: &str = "landscape";
-
 /// 亮度下限（%）：2% ≈ 41/2047，仍可见；再低在强光下等于黑屏，且触摸再也调不回来。
 pub const MIN_BRIGHTNESS: u32 = 2;
 
 /// 旧版单行文本文件 → 新 key。启动时一次性导入并删除文件。
 const LEGACY_FILES: &[(&str, &str)] = &[
     (KEY_REFRESH_SECS, "refresh_secs.txt"),
-    (KEY_ROTATION, "rotation.txt"),
     (KEY_THEME, "panel-theme.txt"),
     (KEY_BRIGHTNESS, "panel-brightness.txt"),
-    (KEY_ORIENTATION, "panel-orientation.txt"),
     (KEY_FLIP, "panel-flip.txt"),
     (KEY_SUSPEND_ON_SCREEN_OFF, "panel-suspend.txt"),
     (KEY_GPS_ENABLED, "panel-gps.txt"),
@@ -79,45 +67,126 @@ const LEGACY_FILES: &[(&str, &str)] = &[
     (KEY_BATTERY_DISCHARGE, "battery_discharge.txt"),
 ];
 
-/// 旧屏 TUI 的遗留文件：不再有任何读取方，迁移时直接删除。
-const LEGACY_DELETE_ONLY: &[&str] = &["theme.txt"];
+/// 遗留文件：不再有任何读取方，迁移时直接删除。
+/// rotation.txt / panel-orientation.txt 属于已移除的横屏模式，也一并清理。
+const LEGACY_DELETE_ONLY: &[&str] = &["theme.txt", "rotation.txt", "panel-orientation.txt"];
+
+// ── 错误类型 ─────────────────────────────────────────────────────────
+
+/// settings 存储层错误。
+#[derive(Debug, thiserror::Error)]
+pub enum SettingsError {
+    /// 打开数据库文件失败。
+    #[error("打开设置库 {path} 失败: {source}")]
+    Open {
+        /// 数据库路径。
+        path: String,
+        /// 底层 SQLite 错误。
+        #[source]
+        source: rusqlite::Error,
+    },
+    /// 打开内存数据库失败。
+    #[error("打开内存设置库失败: {source}")]
+    OpenInMemory {
+        /// 底层 SQLite 错误。
+        #[source]
+        source: rusqlite::Error,
+    },
+    /// 初始化表结构失败。
+    #[error("初始化 settings 表失败: {source}")]
+    Schema {
+        /// 底层 SQLite 错误。
+        #[source]
+        source: rusqlite::Error,
+    },
+    /// 互斥锁中毒。
+    #[error("设置库锁已中毒")]
+    LockPoisoned,
+    /// 写入设置失败。
+    #[error("写入设置 {key} 失败: {source}")]
+    Write {
+        /// 设置键。
+        key: String,
+        /// 底层 SQLite 错误。
+        #[source]
+        source: rusqlite::Error,
+    },
+    /// 迁移写入失败。
+    #[error("迁移设置 {key} 失败: {source}")]
+    Migrate {
+        /// 设置键。
+        key: String,
+        /// 底层 SQLite 错误。
+        #[source]
+        source: rusqlite::Error,
+    },
+    /// 删除设置失败。
+    #[error("删除设置 {key} 失败: {source}")]
+    Remove {
+        /// 设置键。
+        key: String,
+        /// 底层 SQLite 错误。
+        #[source]
+        source: rusqlite::Error,
+    },
+    /// 查询设置失败。
+    #[error("查询设置失败: {source}")]
+    Query {
+        /// 底层 SQLite 错误。
+        #[source]
+        source: rusqlite::Error,
+    },
+    /// 刷新间隔不在允许档位内。
+    #[error("刷新间隔仅支持 {supported:?} 秒")]
+    InvalidRefresh {
+        /// 允许的刷新间隔列表。
+        supported: &'static [u64],
+    },
+    /// 设置库不可用（内存兜底库也创建失败）。
+    #[error("设置库不可用")]
+    Unavailable,
+}
+
+/// settings 存储层结果别名。
+pub type SettingsResult<T> = Result<T, SettingsError>;
 
 // ── 存储 ─────────────────────────────────────────────────────────────
 
 /// 线程安全的 settings 访问器（内部 Mutex 保护 SQLite 连接）。
 pub struct Settings {
-    conn: Mutex<Connection>,
+    conn: Mutex<Option<Connection>>,
 }
 
 impl Settings {
     /// 打开（不存在则创建）设置库，并完成旧文本文件迁移。
-    pub fn open(path: &str) -> Result<Self, String> {
-        let conn = Connection::open(path).map_err(|e| format!("打开设置库 {path} 失败: {e}"))?;
+    pub fn open(path: &str) -> SettingsResult<Self> {
+        let conn = Connection::open(path).map_err(|source| SettingsError::Open { path: path.into(), source })?;
         init_schema(&conn)?;
-        let store = Self { conn: Mutex::new(conn) };
+        let store = Self { conn: Mutex::new(Some(conn)) };
         store.migrate_legacy(Path::new("."));
         Ok(store)
     }
 
     /// 按 `DEVICE_MONITOR_DB`（缺省 device_monitor.db）打开。
-    pub fn open_default() -> Result<Self, String> {
+    pub fn open_default() -> SettingsResult<Self> {
         Self::open(&db_path())
     }
 
     /// 内存库：测试或数据库不可用时的降级（不持久化）。
-    pub fn open_in_memory() -> Result<Self, String> {
-        let conn = Connection::open_in_memory().map_err(|e| format!("打开内存设置库失败: {e}"))?;
+    pub fn open_in_memory() -> SettingsResult<Self> {
+        let conn = Connection::open_in_memory().map_err(|source| SettingsError::OpenInMemory { source })?;
         init_schema(&conn)?;
-        Ok(Self { conn: Mutex::new(conn) })
+        Ok(Self { conn: Mutex::new(Some(conn)) })
     }
 
-    fn lock(&self) -> Result<std::sync::MutexGuard<'_, Connection>, String> {
-        self.conn.lock().map_err(|_| "设置库锁已中毒".to_string())
+    fn lock(&self) -> SettingsResult<std::sync::MutexGuard<'_, Option<Connection>>> {
+        self.conn.lock().map_err(|_| SettingsError::LockPoisoned)
     }
 
     /// 读取原始字符串；不存在返回 None。
     pub fn get(&self, key: &str) -> Option<String> {
-        let conn = self.lock().ok()?;
+        let guard = self.lock().ok()?;
+        let conn = guard.as_ref()?;
         conn.query_row("SELECT value FROM settings WHERE key = ?1", [key], |row| {
             row.get::<_, String>(0)
         })
@@ -127,47 +196,52 @@ impl Settings {
     }
 
     /// 写入/覆盖一个值。
-    pub fn set(&self, key: &str, value: &str) -> Result<(), String> {
-        let conn = self.lock()?;
+    pub fn set(&self, key: &str, value: &str) -> SettingsResult<()> {
+        let guard = self.lock()?;
+        let conn = guard.as_ref().ok_or(SettingsError::Unavailable)?;
         conn.execute(
             "INSERT INTO settings (key, value, updated_at) VALUES (?1, ?2, strftime('%s','now'))
              ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
             params![key, value],
         )
         .map(|_| ())
-        .map_err(|e| format!("写入设置 {key} 失败: {e}"))
+        .map_err(|source| SettingsError::Write { key: key.into(), source })
     }
 
     /// 仅在 key 不存在时写入；返回是否真正插入。
-    fn insert_if_absent(&self, key: &str, value: &str) -> Result<bool, String> {
-        let conn = self.lock()?;
+    fn insert_if_absent(&self, key: &str, value: &str) -> SettingsResult<bool> {
+        let guard = self.lock()?;
+        let conn = guard.as_ref().ok_or(SettingsError::Unavailable)?;
         let changed = conn
             .execute(
                 "INSERT OR IGNORE INTO settings (key, value, updated_at)
                  VALUES (?1, ?2, strftime('%s','now'))",
                 params![key, value],
             )
-            .map_err(|e| format!("迁移设置 {key} 失败: {e}"))?;
+            .map_err(|source| SettingsError::Migrate { key: key.into(), source })?;
         Ok(changed > 0)
     }
 
     /// 删除一个 key。
-    pub fn remove(&self, key: &str) -> Result<(), String> {
-        let conn = self.lock()?;
+    pub fn remove(&self, key: &str) -> SettingsResult<()> {
+        let guard = self.lock()?;
+        let conn = guard.as_ref().ok_or(SettingsError::Unavailable)?;
         conn.execute("DELETE FROM settings WHERE key = ?1", [key])
             .map(|_| ())
-            .map_err(|e| format!("删除设置 {key} 失败: {e}"))
+            .map_err(|source| SettingsError::Remove { key: key.into(), source })
     }
 
     /// 列出全部键值（调试 / `device-monitor-config list`）。
-    pub fn all(&self) -> Result<Vec<(String, String)>, String> {
-        let conn = self.lock()?;
-        let mut stmt =
-            conn.prepare("SELECT key, value FROM settings ORDER BY key").map_err(|e| format!("查询设置失败: {e}"))?;
+    pub fn all(&self) -> SettingsResult<Vec<(String, String)>> {
+        let guard = self.lock()?;
+        let conn = guard.as_ref().ok_or(SettingsError::Unavailable)?;
+        let mut stmt = conn
+            .prepare("SELECT key, value FROM settings ORDER BY key")
+            .map_err(|source| SettingsError::Query { source })?;
         let rows = stmt
             .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))
-            .map_err(|e| format!("查询设置失败: {e}"))?;
-        rows.collect::<Result<Vec<_>, _>>().map_err(|e| format!("读取设置失败: {e}"))
+            .map_err(|source| SettingsError::Query { source })?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(|source| SettingsError::Query { source })
     }
 
     /// 把 `dir` 下的旧单行文本文件导入数据库并删除。
@@ -182,12 +256,6 @@ impl Settings {
                 continue;
             };
             let value = raw.trim();
-            // 兼容更老版本：rotation.txt 可能只写 90 / 270。
-            let value = match (*key, value) {
-                (KEY_ROTATION, "90") => "rot90",
-                (KEY_ROTATION, "270") => "rot270",
-                _ => value,
-            };
             if !value.is_empty() && self.get(key).is_none() {
                 match self.insert_if_absent(key, value) {
                     Ok(true) => imported += 1,
@@ -229,7 +297,7 @@ impl Settings {
         }
     }
 
-    pub fn set_bool(&self, key: &str, value: bool) -> Result<(), String> {
+    pub fn set_bool(&self, key: &str, value: bool) -> SettingsResult<()> {
         self.set(key, if value { "1" } else { "0" })
     }
 
@@ -239,64 +307,28 @@ impl Settings {
         self.get_u64(KEY_REFRESH_SECS).filter(|v| REFRESH_CHOICES.contains(v)).unwrap_or(DEFAULT_REFRESH_SECS)
     }
 
-    pub fn set_refresh_secs(&self, secs: u64) -> Result<(), String> {
+    pub fn set_refresh_secs(&self, secs: u64) -> SettingsResult<()> {
         if !REFRESH_CHOICES.contains(&secs) {
-            return Err(format!("刷新间隔仅支持 {REFRESH_CHOICES:?} 秒"));
+            return Err(SettingsError::InvalidRefresh { supported: REFRESH_CHOICES });
         }
         self.set(KEY_REFRESH_SECS, &secs.to_string())
     }
 
-    // ── 物理屏朝向 ──────────────────────────────────────────────────
+    // ── 物理屏显示（固定竖屏）──────────────────────────────────────
 
-    /// 横屏朝向（rot90 / rot270），缺失或非法回落 rot90。
-    pub fn rotation(&self) -> String {
-        self.get(KEY_ROTATION)
-            .map(|s| s.trim().to_string())
-            .filter(|s| ROTATION_CHOICES.contains(&s.as_str()))
-            .unwrap_or_else(|| DEFAULT_ROTATION.to_string())
-    }
-
-    pub fn set_rotation(&self, rot: &str) -> Result<(), String> {
-        if !ROTATION_CHOICES.contains(&rot) {
-            return Err(format!("朝向仅支持 {ROTATION_CHOICES:?}"));
-        }
-        self.set(KEY_ROTATION, rot)
-    }
-
-    pub fn rot270(&self) -> bool {
-        self.rotation() == "rot270"
-    }
-
-    pub fn orientation(&self) -> String {
-        self.get(KEY_ORIENTATION)
-            .map(|s| s.trim().to_string())
-            .filter(|s| ORIENTATION_CHOICES.contains(&s.as_str()))
-            .unwrap_or_else(|| DEFAULT_ORIENTATION.to_string())
-    }
-
-    pub fn portrait(&self) -> bool {
-        self.orientation() == "portrait"
-    }
-
-    pub fn set_orientation(&self, mode: &str) -> Result<(), String> {
-        if !ORIENTATION_CHOICES.contains(&mode) {
-            return Err(format!("方向仅支持 {ORIENTATION_CHOICES:?}"));
-        }
-        self.set(KEY_ORIENTATION, mode)
-    }
-
+    /// 屏幕反转：竖屏上再翻 180°（默认 false）。
     pub fn flip(&self) -> bool {
         self.get_bool(KEY_FLIP).unwrap_or(false)
     }
 
-    pub fn set_flip(&self, flip: bool) -> Result<(), String> {
+    pub fn set_flip(&self, flip: bool) -> SettingsResult<()> {
         self.set_bool(KEY_FLIP, flip)
     }
 
-    /// 由「横屏朝向 + 竖屏 + 反转」算出的最终 KMS 旋转（0/90/180/270）。
+    /// 当前生效的 KMS 旋转（竖屏固定 0° / 反转 180°）。
     /// 与启动器和面板必须保持同一套算法。
     pub fn effective_rotation(&self) -> u32 {
-        effective_kms_rotation(&self.rotation(), self.portrait(), self.flip())
+        effective_kms_rotation(self.flip())
     }
 
     // ── 主题 / 亮度 ─────────────────────────────────────────────────
@@ -305,7 +337,7 @@ impl Settings {
         self.get(KEY_THEME).map(|s| s.trim() != "light").unwrap_or(true)
     }
 
-    pub fn set_theme_dark(&self, dark: bool) -> Result<(), String> {
+    pub fn set_theme_dark(&self, dark: bool) -> SettingsResult<()> {
         self.set(KEY_THEME, if dark { "dark" } else { "light" })
     }
 
@@ -314,7 +346,7 @@ impl Settings {
         self.get_u32(KEY_BRIGHTNESS).map(|v| v.clamp(MIN_BRIGHTNESS, 100))
     }
 
-    pub fn set_brightness(&self, percent: u32) -> Result<(), String> {
+    pub fn set_brightness(&self, percent: u32) -> SettingsResult<()> {
         self.set(KEY_BRIGHTNESS, &percent.clamp(MIN_BRIGHTNESS, 100).to_string())
     }
 
@@ -329,7 +361,7 @@ impl Settings {
         self.get_bool(KEY_GPS_ENABLED)
     }
 
-    pub fn set_gps_enabled(&self, enabled: bool) -> Result<(), String> {
+    pub fn set_gps_enabled(&self, enabled: bool) -> SettingsResult<()> {
         self.set_bool(KEY_GPS_ENABLED, enabled)
     }
 
@@ -337,7 +369,7 @@ impl Settings {
         self.get_bool(KEY_BLUETOOTH_ENABLED)
     }
 
-    pub fn set_bluetooth_enabled(&self, enabled: bool) -> Result<(), String> {
+    pub fn set_bluetooth_enabled(&self, enabled: bool) -> SettingsResult<()> {
         self.set_bool(KEY_BLUETOOTH_ENABLED, enabled)
     }
 
@@ -348,7 +380,7 @@ impl Settings {
         self.get_u8(KEY_BATTERY_EFFECTIVE_MAX_PCT).unwrap_or(0)
     }
 
-    pub fn set_battery_effective_max_pct(&self, value: u8) -> Result<(), String> {
+    pub fn set_battery_effective_max_pct(&self, value: u8) -> SettingsResult<()> {
         self.set(KEY_BATTERY_EFFECTIVE_MAX_PCT, &value.to_string())
     }
 
@@ -356,7 +388,7 @@ impl Settings {
         self.get_u8(KEY_BATTERY_SESSION_PEAK_PCT).unwrap_or(0)
     }
 
-    pub fn set_battery_session_peak_pct(&self, value: u8) -> Result<(), String> {
+    pub fn set_battery_session_peak_pct(&self, value: u8) -> SettingsResult<()> {
         self.set(KEY_BATTERY_SESSION_PEAK_PCT, &value.to_string())
     }
 
@@ -364,7 +396,7 @@ impl Settings {
         self.get_u8(KEY_BATTERY_LOW_STREAK).unwrap_or(0)
     }
 
-    pub fn set_battery_low_streak(&self, value: u8) -> Result<(), String> {
+    pub fn set_battery_low_streak(&self, value: u8) -> SettingsResult<()> {
         self.set(KEY_BATTERY_LOW_STREAK, &value.to_string())
     }
 
@@ -372,7 +404,7 @@ impl Settings {
         self.get_u8(KEY_BATTERY_SESSION_DONE).unwrap_or(0)
     }
 
-    pub fn set_battery_session_done(&self, value: u8) -> Result<(), String> {
+    pub fn set_battery_session_done(&self, value: u8) -> SettingsResult<()> {
         self.set(KEY_BATTERY_SESSION_DONE, &value.to_string())
     }
 
@@ -380,7 +412,7 @@ impl Settings {
         self.get_f64(KEY_BATTERY_CAPACITY_MAH).unwrap_or(0.0)
     }
 
-    pub fn set_battery_capacity_mah(&self, value: f64) -> Result<(), String> {
+    pub fn set_battery_capacity_mah(&self, value: f64) -> SettingsResult<()> {
         self.set(KEY_BATTERY_CAPACITY_MAH, &format!("{value:.1}"))
     }
 
@@ -389,12 +421,12 @@ impl Settings {
         self.get(KEY_BATTERY_DISCHARGE).unwrap_or_default()
     }
 
-    pub fn set_battery_discharge_raw(&self, value: &str) -> Result<(), String> {
+    pub fn set_battery_discharge_raw(&self, value: &str) -> SettingsResult<()> {
         self.set(KEY_BATTERY_DISCHARGE, value)
     }
 }
 
-fn init_schema(conn: &Connection) -> Result<(), String> {
+fn init_schema(conn: &Connection) -> SettingsResult<()> {
     conn.execute_batch(
         "PRAGMA busy_timeout = 3000;
          PRAGMA journal_mode = WAL;
@@ -406,23 +438,13 @@ fn init_schema(conn: &Connection) -> Result<(), String> {
              updated_at INTEGER NOT NULL DEFAULT (strftime('%s','now'))
          );",
     )
-    .map_err(|e| format!("初始化 settings 表失败: {e}"))
+    .map_err(|source| SettingsError::Schema { source })
 }
 
 /// 有效 KMS 旋转（与启动器 `sync_touch_matrix` 和面板启动逻辑同一套）：
-/// 横屏朝向 → 竖屏映射（90→0 / 270→180）→ 反转再加 180°。
-pub fn effective_kms_rotation(base: &str, portrait: bool, flip: bool) -> u32 {
-    let mut rot = match base.trim() {
-        "rot270" => 270,
-        _ => 90,
-    };
-    if portrait {
-        rot = (rot + 270) % 360;
-    }
-    if flip {
-        rot = (rot + 180) % 360;
-    }
-    rot
+/// 固定竖屏，反转时 180°。
+pub fn effective_kms_rotation(flip: bool) -> u32 {
+    if flip { 180 } else { 0 }
 }
 
 // ── 进程级单例 ───────────────────────────────────────────────────────
@@ -431,7 +453,7 @@ static GLOBAL: OnceLock<Settings> = OnceLock::new();
 static FALLBACK: OnceLock<Settings> = OnceLock::new();
 
 /// 初始化进程级设置库（幂等）。服务端启动时应调用并处理错误。
-pub fn init(path: &str) -> Result<&'static Settings, String> {
+pub fn init(path: &str) -> SettingsResult<&'static Settings> {
     if let Some(store) = GLOBAL.get() {
         return Ok(store);
     }
@@ -452,7 +474,14 @@ pub fn global() -> &'static Settings {
     if let Some(store) = GLOBAL.get() {
         return store;
     }
-    FALLBACK.get_or_init(|| Settings::open_in_memory().unwrap_or_else(|e| panic!("无法创建内存设置库: {e}")))
+    FALLBACK.get_or_init(|| {
+        Settings::open_in_memory().unwrap_or_else(|e| {
+            // 极端情况下内存库也创建失败：返回不可用库，getter 用默认值、setter 报错，
+            // 不让 UI/采集进程因设置层故障直接崩溃。
+            tracing::error!("无法创建内存设置库，降级为只读默认值: {e}");
+            Settings { conn: Mutex::new(None) }
+        })
+    })
 }
 
 #[cfg(test)]
@@ -473,9 +502,8 @@ mod tests {
     fn defaults_are_stable() {
         let s = Settings::open_in_memory().unwrap();
         assert_eq!(s.refresh_secs(), DEFAULT_REFRESH_SECS);
-        assert_eq!(s.rotation(), "rot90");
-        assert!(!s.portrait());
         assert!(!s.flip());
+        assert_eq!(s.effective_rotation(), 0);
         assert!(s.theme_is_dark());
         assert_eq!(s.brightness(), None);
         assert!(!s.suspend_on_screen_off());
@@ -492,13 +520,11 @@ mod tests {
         assert!(s.set_refresh_secs(7).is_err());
         assert_eq!(s.refresh_secs(), 10); // 非法值不落库
 
-        s.set_rotation("rot270").unwrap();
-        assert!(s.rot270());
-        s.set_rotation("nope").unwrap_err();
-
-        s.set_orientation("portrait").unwrap();
         s.set_flip(true).unwrap();
-        assert_eq!(s.effective_rotation(), 0); // 270 → 180 → 反转再 +180 → 0
+        assert!(s.flip());
+        assert_eq!(s.effective_rotation(), 180);
+        s.set_flip(false).unwrap();
+        assert_eq!(s.effective_rotation(), 0);
 
         s.set_theme_dark(false).unwrap();
         assert!(!s.theme_is_dark());
@@ -514,37 +540,35 @@ mod tests {
     }
 
     #[test]
-    fn rotation_mapping_matches_launcher() {
-        assert_eq!(effective_kms_rotation("rot90", false, false), 90);
-        assert_eq!(effective_kms_rotation("rot270", false, false), 270);
-        assert_eq!(effective_kms_rotation("rot90", true, false), 0);
-        assert_eq!(effective_kms_rotation("rot270", true, false), 180);
-        assert_eq!(effective_kms_rotation("rot90", true, true), 180);
-        assert_eq!(effective_kms_rotation("rot270", false, true), 90);
-        assert_eq!(effective_kms_rotation("bogus", false, false), 90);
+    fn flip_mapping_matches_launcher() {
+        assert_eq!(effective_kms_rotation(false), 0);
+        assert_eq!(effective_kms_rotation(true), 180);
     }
 
     #[test]
     fn legacy_files_are_imported_and_removed() {
         let dir = temp_dir("migrate");
         std::fs::write(dir.join("refresh_secs.txt"), "10\n").unwrap();
-        std::fs::write(dir.join("rotation.txt"), "270\n").unwrap(); // 老格式：纯数字
+        std::fs::write(dir.join("rotation.txt"), "270\n").unwrap(); // 已移除横屏模式的遗留文件
+        std::fs::write(dir.join("panel-orientation.txt"), "landscape\n").unwrap();
         std::fs::write(dir.join("panel-theme.txt"), "light\n").unwrap();
         std::fs::write(dir.join("battery_capacity_mah.txt"), "2150.4\n").unwrap();
         std::fs::write(dir.join("panel-suspend.txt"), "1\n").unwrap();
         std::fs::write(dir.join("battery_discharge.txt"), "80 12.5 1765000000 0\n").unwrap();
 
         let s = Settings::open_in_memory().unwrap();
-        assert_eq!(s.migrate_legacy(&dir), 6);
+        assert_eq!(s.migrate_legacy(&dir), 5);
 
         assert_eq!(s.refresh_secs(), 10);
-        assert!(s.rot270());
         assert!(!s.theme_is_dark());
         assert_eq!(s.battery_capacity_mah(), 2150.4);
         assert!(s.suspend_on_screen_off());
         assert_eq!(s.battery_discharge_raw(), "80 12.5 1765000000 0");
 
         for (_, file) in LEGACY_FILES {
+            assert!(!dir.join(file).exists(), "{file} 应该已被删除");
+        }
+        for file in LEGACY_DELETE_ONLY {
             assert!(!dir.join(file).exists(), "{file} 应该已被删除");
         }
         assert_eq!(s.migrate_legacy(&dir), 0);

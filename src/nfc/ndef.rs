@@ -84,7 +84,7 @@ fn decode_text(payload: &[u8]) -> Option<String> {
     let body = &payload[1 + lang_len..];
     let utf16 = status & 0x80 != 0;
     if utf16 {
-        let units: Vec<u16> = body.chunks_exact(2).map(|c| u16::from_be_bytes([c[0], c[1]])).collect();
+        let units: Vec<u16> = body.as_chunks::<2>().0.iter().map(|c| u16::from_be_bytes(*c)).collect();
         Some(String::from_utf16_lossy(&units))
     } else {
         Some(String::from_utf8_lossy(body).to_string())

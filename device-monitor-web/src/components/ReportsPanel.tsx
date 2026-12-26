@@ -28,14 +28,15 @@ export function ReportsPanel() {
   const theme = useChartTheme();
   const pal = chartPalette(theme);
 
-  const load = useCallback(async () => {
+  const fetchData = useCallback(async () => {
+    return Promise.all([fetchHistoryMetrics(range), fetchDatabaseStats().catch(() => null)]);
+  }, [range]);
+
+  const reload = useCallback(async () => {
     setLoading(true);
     setError('');
     try {
-      const [hist, dbStats] = await Promise.all([
-        fetchHistoryMetrics(range),
-        fetchDatabaseStats().catch(() => null),
-      ]);
+      const [hist, dbStats] = await fetchData();
       setSeries(hist);
       setStats(dbStats);
     } catch {
@@ -44,11 +45,29 @@ export function ReportsPanel() {
     } finally {
       setLoading(false);
     }
-  }, [range]);
+  }, [fetchData]);
 
   useEffect(() => {
-    load();
-  }, [load]);
+    let cancelled = false;
+    fetchData()
+      .then(([hist, dbStats]) => {
+        if (cancelled) return;
+        setSeries(hist);
+        setStats(dbStats);
+        setError('');
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setError('加载历史数据失败');
+        setSeries(null);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [fetchData]);
 
   const ts = series?.timestamps ?? [];
 
@@ -65,13 +84,16 @@ export function ReportsPanel() {
                 key={r.key}
                 size="sm"
                 variant={range === r.key ? 'secondary' : 'ghost'}
-                onPress={() => setRange(r.key)}
+                onPress={() => {
+                  setLoading(true);
+                  setRange(r.key);
+                }}
                 className="font-mono text-xs"
               >
                 {r.label}
               </Button>
             ))}
-            <Button size="sm" variant="ghost" onPress={load} className="font-mono text-xs">
+            <Button size="sm" variant="ghost" onPress={reload} className="font-mono text-xs">
               刷新
             </Button>
           </>

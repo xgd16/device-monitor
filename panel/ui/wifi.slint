@@ -5,9 +5,11 @@
 //     关闭立即失效在途结果；页面内只有「重新扫描」会再次触发。
 //   · 密码输入用自绘键盘：Slint/linuxkms 没有系统输入法，WiFi 密码只需要
 //     ASCII 可见字符（字母/数字/常见符号），两套键盘（字母 / 符号）足够。
-//   · 横屏 1142x512、竖屏 512x1142：所有几何都按 Ui.portrait 切换，与设置页一致。
+//   · 固定竖屏布局（覆盖层 512x1142），几何与设置页一致。
 import { Theme } from "theme.slint";
-import { Ui, Wifi } from "data.slint";
+import { Mono } from "widgets.slint";
+import { Wifi } from "data.slint";
+import { Keyboard } from "keyboard.slint";
 import { ListView } from "std-widgets.slint";
 
 // 信号柱：4 根，按 nmcli 的 0–100 百分比点亮
@@ -73,6 +75,48 @@ component Tag inherits Rectangle {
     }
 }
 
+// 当前连接管理按钮（断开 / 忘记网络）
+component ManageBtn inherits Rectangle {
+    in property <string> label;
+    in property <bool> enabled: true;
+    in property <color> tint: Theme.fg;
+    in property <bool> strong: false;
+    callback pick();
+
+    height: 38px;
+    border-radius: 4px;
+    background: root.strong ? root.tint.with-alpha(0.10) : Theme.card-alt;
+    border-width: 1px;
+    border-color: root.enabled
+        ? (root.strong ? root.tint.with-alpha(0.55) : Theme.border)
+        : Theme.border;
+    Text {
+        x: 2px;
+        y: Theme.text-nudge;
+        width: parent.width - 4px;
+        height: 100%;
+        text: root.label;
+        font-size: 10px;
+        font-weight: 700;
+        color: root.enabled ? (root.strong ? root.tint : Theme.fg) : Theme.muted;
+        font-family: Theme.font-body;
+        horizontal-alignment: TextHorizontalAlignment.center;
+        vertical-alignment: TextVerticalAlignment.center;
+        overflow: elide;
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        clicked => {
+            root.pick();
+        }
+    }
+    opacity: root.enabled ? (ta.pressed ? 0.72 : 1.0) : 0.40;
+    animate opacity {
+        duration: 120ms;
+        easing: ease-out;
+    }
+}
+
 // 扫描结果行：左 SSID + 加密方式/频段，右 已连接/已保存 + 信号柱 + 百分比
 component ApRow inherits Rectangle {
     in property <string> ssid;
@@ -85,7 +129,7 @@ component ApRow inherits Rectangle {
     in property <bool> saved;
     callback pick();
 
-    height: Ui.portrait ? 64px : 52px;
+    height: 64px;
     border-radius: 0px;
     background: root.in-use ? Theme.card-alt : transparent;
 
@@ -114,10 +158,10 @@ component ApRow inherits Rectangle {
 
     Text {
         x: 16px;
-        y: Ui.portrait ? 10px : 6px;
-        width: root.width - (Ui.portrait ? 180px : 330px);
+        y: 10px;
+        width: root.width - (180px);
         text: root.ssid;
-        font-size: Ui.portrait ? 14px : 13.5px;
+        font-size: 14px;
         font-weight: 700;
         color: Theme.emphasis;
         font-family: Theme.font-body;
@@ -125,8 +169,8 @@ component ApRow inherits Rectangle {
     }
     Text {
         x: 16px;
-        y: Ui.portrait ? 34px : 28px;
-        width: root.width - (Ui.portrait ? 180px : 330px);
+        y: 34px;
+        width: root.width - (180px);
         text: (root.secure ? root.security : "开放网络") + (root.band == "" ? "" : " · " + root.band + (root.channel > 0 ? " Ch" + root.channel : ""));
         font-size: 8.5px;
         color: root.secure ? Theme.muted : Theme.warning;
@@ -140,9 +184,9 @@ component ApRow inherits Rectangle {
     // 会贴顶——之前胶囊/信号柱因此比百分比文本高一截。这里把整块压成 20px 并
     // 用 y 垂直居中，子项高度统一为 20 填满交叉轴，三者基线才对齐。
     HorizontalLayout {
-        x: root.width - (Ui.portrait ? 172px : 318px);
+        x: root.width - (172px);
         y: (root.height - 20px) / 2;
-        width: Ui.portrait ? 156px : 302px;
+        width: 156px;
         height: 20px;
         spacing: 8px;
         alignment: end;
@@ -172,17 +216,21 @@ component ApRow inherits Rectangle {
     }
 
     opacity: ta.pressed ? 0.82 : 1.0;
+    animate opacity {
+        duration: 140ms;
+        easing: ease-out;
+    }
 }
 
-// 键盘键：label 为目标字符（字母层是小写，显示层按 shift 转大写）
-component Key inherits Rectangle {
+// 密码视图底部「取消 / 连接」动作按钮（不触发键盘轻震）
+component PasswordActionBtn inherits Rectangle {
     in property <string> label;
     in property <bool> strong: false;
     in property <color> tint: Theme.accent;
     in property <bool> usable: true;
     callback press();
 
-    height: Ui.portrait ? 52px : 46px;
+    height: 52px;
     border-radius: 4px;
     background: root.strong ? root.tint.with-alpha(0.16) : Theme.card-alt;
     border-width: 1px;
@@ -194,7 +242,7 @@ component Key inherits Rectangle {
         y: Theme.text-nudge;
         height: 100%;
         text: root.label;
-        font-size: Ui.portrait ? 15px : 16px;
+        font-size: 15px;
         font-weight: root.strong ? 700 : 500;
         color: root.strong ? root.tint : Theme.fg;
         font-family: Theme.font-body;
@@ -208,23 +256,9 @@ component Key inherits Rectangle {
         }
     }
     opacity: root.usable ? (ta.pressed ? 0.72 : 1.0) : 0.4;
-}
-
-// 等宽键盘行：letters=true 时按 shift 显示大写
-component KeyRow inherits HorizontalLayout {
-    in property <[string]> keys;
-    in property <bool> letters: false;
-    callback press(string);
-    spacing: 6px;
-    for k in root.keys : Key {
-        horizontal-stretch: 1;
-        label: (root.letters && Wifi.kb-shift) ? k.to-uppercase() : k;
-        // 大写键：开启时用主题色描边，跟 Shift 的选中态一致
-        strong: k == "大写" && Wifi.kb-shift;
-        usable: !Wifi.connecting;
-        press => {
-            root.press(k);
-        }
+    animate opacity {
+        duration: 120ms;
+        easing: ease-out;
     }
 }
 
@@ -232,58 +266,15 @@ export component WifiOverlay inherits Rectangle {
     width: 100%;
     height: 100%;
 
-    property <length> cw: Ui.portrait ? 512px : 1142px;
-    property <length> ch: Ui.portrait ? 1142px : 512px;
+    // 打开/关闭淡入淡出 + 面板 18px 上滑：presence 由 App 侧动画驱动，外层 Clip 负责收起
+    in property <float> presence: 1.0;
+    opacity: root.presence;
+
+    property <length> cw: 512px;
+    property <length> ch: 1142px;
     property <length> pad: 26px;
-    property <length> field-y: Ui.portrait ? 146px : 144px;
-    property <length> kb-y: Ui.portrait ? 226px : 208px;
-
-    // 键盘字符表
-    property <[string]> row-letters-0: ["q", "w", "e", "r", "t", "y", "u", "i", "o", "p"];
-    property <[string]> row-letters-1: ["a", "s", "d", "f", "g", "h", "j", "k", "l"];
-    property <[string]> row-letters-2: ["大写", "z", "x", "c", "v", "b", "n", "m", "退格"];
-    property <[string]> row-symbols-0: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"];
-    property <[string]> row-symbols-1: ["!", "@", "#", "$", "%", "^", "&", "*", "(", ")"];
-    property <[string]> row-symbols-2: ["-", "_", "=", "+", "[", "]", "{", "}", "\\", "退格"];
-    property <[string]> row-symbols-3: ["abc", ":", ";", ",", ".", "?", "/", "清空"];
-
-    // 键盘统一入口：特殊键走状态回调，普通字符写进密码串
-    function key-press(k: string) {
-        if (Wifi.connecting) {
-            return;
-        }
-        if (k == "大写") {
-            Wifi.kb-shift = !Wifi.kb-shift;
-            return;
-        }
-        if (k == "退格") {
-            Wifi.backspace();
-            return;
-        }
-        if (k == "123") {
-            Wifi.kb-layer = 1;
-            Wifi.kb-shift = false;
-            return;
-        }
-        if (k == "abc") {
-            Wifi.kb-layer = 0;
-            return;
-        }
-        if (k == "空格") {
-            Wifi.key(" ");
-            return;
-        }
-        if (k == "清空") {
-            Wifi.clear-pass();
-            return;
-        }
-        if (Wifi.kb-layer == 0 && Wifi.kb-shift) {
-            Wifi.key(k.to-uppercase());
-            Wifi.kb-shift = false;
-        } else {
-            Wifi.key(k);
-        }
-    }
+    property <length> field-y: 146px;
+    property <length> kb-y: 226px;
 
     Rectangle {
         width: 100%;
@@ -303,7 +294,7 @@ export component WifiOverlay inherits Rectangle {
 
     Rectangle {
         x: (parent.width - self.width) / 2;
-        y: (parent.height - self.height) / 2;
+        y: (parent.height - self.height) / 2 + (1.0 - root.presence) * 18px;
         width: root.cw;
         height: root.ch;
         border-radius: 6px;
@@ -339,7 +330,7 @@ export component WifiOverlay inherits Rectangle {
         }
         Text {
             x: root.pad;
-            y: 54px;
+            y: 52px;
             width: root.cw - 140px;
             text: Wifi.current-connected
                 ? "已连接 " + Wifi.current-ssid + (Wifi.current-detail == "" ? "" : " · " + Wifi.current-detail)
@@ -349,6 +340,18 @@ export component WifiOverlay inherits Rectangle {
             font-family: Theme.font-body;
             overflow: elide;
         }
+        if Wifi.current-connected && (Wifi.current-bssid != "" || Wifi.current-ip != "") : Mono {
+            x: root.pad;
+            y: 68px;
+            width: root.cw - 140px;
+            height: 14px;
+            text: (Wifi.current-bssid == "" ? "" : "BSSID " + Wifi.current-bssid)
+                + (Wifi.current-ip == "" ? "" : (Wifi.current-bssid == "" ? "" : " · ") + "IP " + Wifi.current-ip);
+            font-size: 8px;
+            color: Theme.muted;
+            vertical-alignment: TextVerticalAlignment.center;
+            overflow: elide;
+        }
         // 关闭
         close-ta := TouchArea {
             x: root.cw - 64px;
@@ -356,7 +359,7 @@ export component WifiOverlay inherits Rectangle {
             width: 44px;
             height: 44px;
             clicked => {
-                if (!Wifi.connecting) {
+                if (!Wifi.connecting && !Wifi.managing) {
                     Wifi.close-wifi();
                 }
             }
@@ -370,6 +373,11 @@ export component WifiOverlay inherits Rectangle {
             background: Theme.card-alt;
             border-width: 1px;
             border-color: Theme.border;
+            opacity: close-ta.pressed ? 0.65 : 1.0;
+            animate opacity {
+                duration: 140ms;
+                easing: ease-out;
+            }
             Text {
                 x: 0px;
                 width: 100%;
@@ -392,34 +400,64 @@ export component WifiOverlay inherits Rectangle {
 
             Text {
                 x: root.pad;
-                y: 84px;
-                width: root.cw - 240px;
+                y: 86px;
+                width: root.cw - root.pad * 2;
+                height: 18px;
                 text: Wifi.error != "" ? Wifi.error : Wifi.status;
                 font-size: 9.5px;
                 color: Wifi.error != "" ? Theme.error : Theme.muted;
                 font-family: Theme.font-body;
+                vertical-alignment: TextVerticalAlignment.center;
                 overflow: elide;
             }
-            // 重新扫描
+            // 当前连接管理：断开 / 忘记（仅已连接时显示）
+            if Wifi.current-connected : ManageBtn {
+                x: root.pad;
+                y: 112px;
+                width: 108px;
+                label: Wifi.managing ? "处理中…" : "断开";
+                enabled: !Wifi.managing && !Wifi.connecting && !Wifi.scanning;
+                pick => {
+                    Wifi.disconnect();
+                }
+            }
+            if Wifi.current-connected : ManageBtn {
+                x: root.pad + 116px;
+                y: 112px;
+                width: 108px;
+                label: "忘记网络";
+                tint: Theme.error;
+                strong: true;
+                enabled: !Wifi.managing && !Wifi.connecting && !Wifi.scanning;
+                pick => {
+                    Wifi.ask-forget();
+                }
+            }
+            // 重新扫描（右侧固定）
             scan-ta := TouchArea {
-                x: root.cw - 176px;
-                y: 78px;
+                x: root.cw - root.pad - 150px;
+                y: 112px;
                 width: 150px;
                 height: 38px;
-                enabled: !Wifi.scanning && !Wifi.connecting;
+                enabled: !Wifi.scanning && !Wifi.connecting && !Wifi.managing;
                 clicked => {
                     Wifi.rescan();
                 }
             }
             Rectangle {
-                x: root.cw - 176px;
-                y: 78px;
+                x: root.cw - root.pad - 150px;
+                y: 112px;
                 width: 150px;
                 height: 38px;
                 border-radius: 4px;
                 background: Wifi.scanning ? Theme.card-alt : Theme.emphasis.with-alpha(0.08);
                 border-width: 1px;
                 border-color: Wifi.scanning ? Theme.border : Theme.emphasis.with-alpha(0.55);
+                opacity: scan-ta.pressed ? 0.72 : 1.0;
+                animate opacity {
+                    duration: 140ms;
+                    easing: ease-out;
+                }
                 Text {
                     x: 0px;
                     width: 100%;
@@ -437,9 +475,9 @@ export component WifiOverlay inherits Rectangle {
 
             ListView {
                 x: root.pad;
-                y: 126px;
+                y: 164px;
                 width: root.cw - root.pad * 2;
-                height: root.ch - 144px;
+                height: root.ch - 184px;
                 for ap in Wifi.aps : ApRow {
                     ssid: ap.ssid;
                     security: ap.security;
@@ -457,7 +495,7 @@ export component WifiOverlay inherits Rectangle {
 
             if Wifi.aps.length == 0 : Text {
                 x: root.pad;
-                y: Ui.portrait ? 420px : 250px;
+                y: 420px;
                 width: root.cw - root.pad * 2;
                 text: Wifi.scanning ? "正在扫描周边 WiFi…" : "没有可用网络，点「重新扫描」再试一次";
                 font-size: 11px;
@@ -479,7 +517,7 @@ export component WifiOverlay inherits Rectangle {
                 y: 90px;
                 width: root.cw - root.pad * 2;
                 text: "连接 " + Wifi.sel-ssid;
-                font-size: Ui.portrait ? 20px : 18px;
+                font-size: 20px;
                 font-weight: 700;
                 color: Theme.emphasis;
                 font-family: Theme.font-body;
@@ -502,7 +540,7 @@ export component WifiOverlay inherits Rectangle {
                 x: root.pad;
                 y: root.field-y;
                 width: root.cw - root.pad * 2;
-                height: Ui.portrait ? 62px : 52px;
+                height: 62px;
                 border-radius: 4px;
                 background: Theme.card-alt;
                 border-width: 1px;
@@ -513,7 +551,7 @@ export component WifiOverlay inherits Rectangle {
                     width: parent.width - 120px;
                     height: 100%;
                     text: Wifi.pass-display == "" ? "输入 WiFi 密码" : Wifi.pass-display;
-                    font-size: Ui.portrait ? 15px : 16px;
+                    font-size: 15px;
                     color: Wifi.pass-display == "" ? Theme.muted : Theme.emphasis;
                     font-family: Theme.font-mono;
                     vertical-alignment: TextVerticalAlignment.center;
@@ -544,174 +582,19 @@ export component WifiOverlay inherits Rectangle {
                 }
             }
 
-            // ── 键盘 ──
-            if Wifi.kb-layer == 0 : VerticalLayout {
+            // ── 公共键盘（布局/长按/连发/轻震由 keyboard.rs 统一处理）──
+            Keyboard {
                 x: root.pad;
                 y: root.kb-y;
                 width: root.cw - root.pad * 2;
-                spacing: 6px;
-                KeyRow {
-                    keys: root.row-letters-0;
-                    letters: true;
-                    press(k) => {
-                        root.key-press(k);
-                    }
-                }
-                KeyRow {
-                    keys: root.row-letters-1;
-                    letters: true;
-                    press(k) => {
-                        root.key-press(k);
-                    }
-                }
-                KeyRow {
-                    keys: root.row-letters-2;
-                    press(k) => {
-                        root.key-press(k);
-                    }
-                }
-                HorizontalLayout {
-                    spacing: 6px;
-                    Key {
-                        horizontal-stretch: 1.25;
-                        label: "123";
-                        strong: true;
-                        usable: !Wifi.connecting;
-                        press => {
-                            root.key-press("123");
-                        }
-                    }
-                    Key {
-                        horizontal-stretch: 3.0;
-                        label: "空格";
-                        usable: !Wifi.connecting;
-                        press => {
-                            root.key-press("空格");
-                        }
-                    }
-                    Key {
-                        horizontal-stretch: 1.0;
-                        label: ".";
-                        usable: !Wifi.connecting;
-                        press => {
-                            root.key-press(".");
-                        }
-                    }
-                    Key {
-                        horizontal-stretch: 1.0;
-                        label: "-";
-                        usable: !Wifi.connecting;
-                        press => {
-                            root.key-press("-");
-                        }
-                    }
-                    Key {
-                        horizontal-stretch: 1.0;
-                        label: "@";
-                        usable: !Wifi.connecting;
-                        press => {
-                            root.key-press("@");
-                        }
-                    }
-                    Key {
-                        horizontal-stretch: 1.4;
-                        label: "清空";
-                        usable: !Wifi.connecting;
-                        press => {
-                            root.key-press("清空");
-                        }
-                    }
-                }
-            }
-            if Wifi.kb-layer == 1 : VerticalLayout {
-                x: root.pad;
-                y: root.kb-y;
-                width: root.cw - root.pad * 2;
-                spacing: 6px;
-                KeyRow {
-                    keys: root.row-symbols-0;
-                    press(k) => {
-                        root.key-press(k);
-                    }
-                }
-                KeyRow {
-                    keys: root.row-symbols-1;
-                    press(k) => {
-                        root.key-press(k);
-                    }
-                }
-                KeyRow {
-                    keys: root.row-symbols-2;
-                    press(k) => {
-                        root.key-press(k);
-                    }
-                }
-                HorizontalLayout {
-                    spacing: 6px;
-                    Key {
-                        horizontal-stretch: 1.25;
-                        label: "abc";
-                        strong: true;
-                        usable: !Wifi.connecting;
-                        press => {
-                            root.key-press("abc");
-                        }
-                    }
-                    Key {
-                        horizontal-stretch: 2.2;
-                        label: "空格";
-                        usable: !Wifi.connecting;
-                        press => {
-                            root.key-press("空格");
-                        }
-                    }
-                    Key {
-                        horizontal-stretch: 1.0;
-                        label: ":";
-                        usable: !Wifi.connecting;
-                        press => {
-                            root.key-press(":");
-                        }
-                    }
-                    Key {
-                        horizontal-stretch: 1.0;
-                        label: ";";
-                        usable: !Wifi.connecting;
-                        press => {
-                            root.key-press(";");
-                        }
-                    }
-                    Key {
-                        horizontal-stretch: 1.0;
-                        label: ",";
-                        usable: !Wifi.connecting;
-                        press => {
-                            root.key-press(",");
-                        }
-                    }
-                    Key {
-                        horizontal-stretch: 1.0;
-                        label: "?";
-                        usable: !Wifi.connecting;
-                        press => {
-                            root.key-press("?");
-                        }
-                    }
-                    Key {
-                        horizontal-stretch: 1.4;
-                        label: "清空";
-                        usable: !Wifi.connecting;
-                        press => {
-                            root.key-press("清空");
-                        }
-                    }
-                }
+                height: 226px;
+                enabled: !Wifi.connecting;
             }
 
-            // 错误提示（键盘下方，横屏紧贴按钮行上方）
+            // 错误提示（键盘下方）
             if Wifi.error != "" : Text {
                 x: root.pad;
-                y: Ui.portrait ? 532px : 470px;
+                y: 532px;
                 width: root.cw - root.pad * 2;
                 text: Wifi.error;
                 font-size: 9.5px;
@@ -720,14 +603,14 @@ export component WifiOverlay inherits Rectangle {
                 overflow: elide;
             }
 
-            // 取消 / 连接（横屏贴在卡片底部；竖屏键盘下方）
+            // 取消 / 连接（键盘下方）
             HorizontalLayout {
                 x: root.pad;
-                y: Ui.portrait ? 470px : 420px;
+                y: 470px;
                 width: root.cw - root.pad * 2;
-                height: Ui.portrait ? 56px : 44px;
+                height: 56px;
                 spacing: 12px;
-                Key {
+                PasswordActionBtn {
                     horizontal-stretch: 1;
                     label: "取消";
                     usable: !Wifi.connecting;
@@ -735,7 +618,7 @@ export component WifiOverlay inherits Rectangle {
                         Wifi.cancel-pass();
                     }
                 }
-                Key {
+                PasswordActionBtn {
                     horizontal-stretch: 1.6;
                     label: Wifi.connecting ? "正在连接…" : "连接";
                     strong: true;
@@ -743,6 +626,100 @@ export component WifiOverlay inherits Rectangle {
                     press => {
                         Wifi.submit();
                     }
+                }
+            }
+        }
+    }
+
+    // ── 忘记网络二次确认 ──
+    if Wifi.forget-confirm : Rectangle {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        Rectangle {
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 100%;
+            background: #000000;
+            opacity: 0.72;
+        }
+        TouchArea {
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 100%;
+            clicked => {
+                Wifi.cancel-forget();
+            }
+        }
+        Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: 440px;
+            height: 252px;
+            border-radius: 6px;
+            background: Theme.card-alt;
+            border-width: 1px;
+            border-color: Theme.border;
+
+            TouchArea {
+                x: 0px;
+                y: 0px;
+                width: 100%;
+                height: 100%;
+            }
+            Rectangle {
+                x: 24px;
+                y: 20px;
+                width: 42px;
+                height: 3px;
+                background: Theme.error;
+            }
+            Text {
+                x: 24px;
+                y: 34px;
+                width: parent.width - 48px;
+                height: 28px;
+                text: "忘记网络？";
+                font-size: 18px;
+                font-weight: 700;
+                color: Theme.emphasis;
+                font-family: Theme.font-body;
+                vertical-alignment: TextVerticalAlignment.center;
+            }
+            Text {
+                x: 24px;
+                y: 76px;
+                width: parent.width - 48px;
+                height: 80px;
+                text: "将删除「" + Wifi.current-ssid + "」的已保存配置并断开连接；之后连接需要重新输入密码。";
+                font-size: 10px;
+                color: Theme.muted;
+                font-family: Theme.font-body;
+                wrap: word-wrap;
+            }
+            ManageBtn {
+                x: 24px;
+                y: 188px;
+                width: 184px;
+                height: 44px;
+                label: "取消";
+                pick => {
+                    Wifi.cancel-forget();
+                }
+            }
+            ManageBtn {
+                x: 232px;
+                y: 188px;
+                width: 184px;
+                height: 44px;
+                label: "忘记网络";
+                strong: true;
+                tint: Theme.error;
+                pick => {
+                    Wifi.confirm-forget();
                 }
             }
         }

@@ -1,7 +1,14 @@
-import { useState, useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { Spinner } from '@heroui/react';
 import { TrendMetricCard } from './TrendMetricCard';
 import type { CpuInfo, CpuGovernor } from '../types';
+import {
+  errorMessage,
+  fetchCpuGovernor,
+  setCpuGovernor,
+  setCpuLowPowerMode,
+  setCpuNormalMode,
+} from '../api';
 
 interface CpuCardProps {
   cpu: CpuInfo;
@@ -26,21 +33,20 @@ export function CpuCard({ cpu, history, timestamps, loadAvg }: CpuCardProps) {
   const [mode, setMode] = useState<'normal' | 'low-power'>('normal');
 
   useEffect(() => {
-    fetchGovernor();
+    let cancelled = false;
+    fetchCpuGovernor()
+      .then((data) => {
+        if (cancelled) return;
+        setGovernor(data);
+        setMode(data.current === 'userspace' ? 'low-power' : 'normal');
+      })
+      .catch((err) => {
+        console.error('Failed to fetch governor:', err);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, []);
-
-  const fetchGovernor = async () => {
-    try {
-      const res = await fetch('/api/cpu/governor');
-      const data = await res.json();
-      if (data.code === 0) {
-        setGovernor(data.data);
-        setMode(data.data.current === 'userspace' ? 'low-power' : 'normal');
-      }
-    } catch (err) {
-      console.error('Failed to fetch governor:', err);
-    }
-  };
 
   const handleGovernorChange = async (newGovernor: string) => {
     if (!newGovernor || newGovernor === governor?.current) return;
@@ -49,22 +55,11 @@ export function CpuCard({ cpu, history, timestamps, loadAvg }: CpuCardProps) {
     setError(null);
 
     try {
-      const res = await fetch('/api/cpu/governor', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ governor: newGovernor }),
-      });
-      const data = await res.json();
-
-      if (data.code === 0) {
-        setGovernor(data.data.governor);
-        setMode(newGovernor === 'userspace' ? 'low-power' : 'normal');
-      } else {
-        setError(data.error || '设置失败');
-        setTimeout(() => setError(null), 3000);
-      }
-    } catch {
-      setError('网络错误');
+      const data = await setCpuGovernor(newGovernor);
+      setGovernor(data.governor);
+      setMode(newGovernor === 'userspace' ? 'low-power' : 'normal');
+    } catch (e) {
+      setError(errorMessage(e, '设置失败'));
       setTimeout(() => setError(null), 3000);
     } finally {
       setLoading(false);
@@ -76,22 +71,11 @@ export function CpuCard({ cpu, history, timestamps, loadAvg }: CpuCardProps) {
     setError(null);
 
     try {
-      const res = await fetch('/api/cpu/low-power', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({}),
-      });
-      const data = await res.json();
-
-      if (data.code === 0) {
-        setGovernor(data.data.governor);
-        setMode('low-power');
-      } else {
-        setError(data.error || '设置失败');
-        setTimeout(() => setError(null), 3000);
-      }
-    } catch {
-      setError('网络错误');
+      const data = await setCpuLowPowerMode();
+      setGovernor(data.governor);
+      setMode('low-power');
+    } catch (e) {
+      setError(errorMessage(e, '设置失败'));
       setTimeout(() => setError(null), 3000);
     } finally {
       setLoading(false);
@@ -103,21 +87,11 @@ export function CpuCard({ cpu, history, timestamps, loadAvg }: CpuCardProps) {
     setError(null);
 
     try {
-      const res = await fetch('/api/cpu/normal', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-      });
-      const data = await res.json();
-
-      if (data.code === 0) {
-        setGovernor(data.data.governor);
-        setMode('normal');
-      } else {
-        setError(data.error || '设置失败');
-        setTimeout(() => setError(null), 3000);
-      }
-    } catch {
-      setError('网络错误');
+      const data = await setCpuNormalMode();
+      setGovernor(data.governor);
+      setMode('normal');
+    } catch (e) {
+      setError(errorMessage(e, '设置失败'));
       setTimeout(() => setError(null), 3000);
     } finally {
       setLoading(false);

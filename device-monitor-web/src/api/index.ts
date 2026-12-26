@@ -17,6 +17,7 @@ import type {
   NfcRawResult,
   NfcEvent,
   NfcEmulStatus,
+  CpuGovernor,
 } from '../types';
 
 const api = axios.create({
@@ -74,6 +75,18 @@ export const fetchRefresh = () =>
 export const setRefresh = (secs: number) =>
   api.post('/system/refresh', { secs }).then((r) => r.data.data as { refresh_secs: number });
 export const fetchCpu = () => api.get('/cpu').then((r) => r.data.data);
+export const fetchCpuGovernor = () =>
+  api.get('/cpu/governor').then((r) => r.data.data as CpuGovernor);
+export const setCpuGovernor = (governor: string) =>
+  api
+    .post('/cpu/governor', { governor })
+    .then((r) => r.data.data as { message: string; governor: CpuGovernor });
+export const setCpuLowPowerMode = () =>
+  api
+    .post('/cpu/low-power', {})
+    .then((r) => r.data.data as { message: string; governor: CpuGovernor });
+export const setCpuNormalMode = () =>
+  api.post('/cpu/normal').then((r) => r.data.data as { message: string; governor: CpuGovernor });
 export const fetchMemory = () => api.get('/memory').then((r) => r.data.data);
 export const fetchDisk = () => api.get('/disk').then((r) => r.data.data);
 export const fetchThermal = () => api.get('/thermal').then((r) => r.data.data);

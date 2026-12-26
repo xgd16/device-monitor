@@ -245,10 +245,12 @@ impl NfcService {
         let worker_shared = shared.clone();
         // 等 worker 完成首轮初始化（读设备 / 订阅事件），避免首次 status 请求拿到空状态
         let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel(1);
-        std::thread::Builder::new()
+        if let Err(e) = std::thread::Builder::new()
             .name("nfc-worker".to_string())
             .spawn(move || worker(rx, worker_shared, ready_tx))
-            .expect("启动 NFC worker 线程失败");
+        {
+            tracing::error!("启动 NFC worker 线程失败: {e}");
+        }
         let _ = ready_rx.recv_timeout(Duration::from_secs(8));
         NfcService { tx, shared }
     }

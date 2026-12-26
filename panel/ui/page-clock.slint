@@ -1,644 +1,10 @@
-// 第 3 页（横屏 1142x404）：时钟。台面仪表宽幅版，三个舱位。
-// 左舱：本机时刻 + 日出日落（弧线由 Rust 按固定 420x76 盒计算，地平线在盒内 y=66）；
-// 中舱：天气 + 电池；右舱：时间进度 + 世界时钟。
+// 第 3 页（竖屏 508x992）：时钟。
+// 本机时刻是全页唯一主读数；下方依次为天气 / 电池、时间进度 / 世界时钟、日出日落。
 import { Theme } from "theme.slint";
 import { Sys, Clk, Ui } from "data.slint";
-import { RingGauge, Mono, SheetHead, Meter } from "widgets.slint";
+import { FlipText, RingGauge, Mono, SheetHead, Meter } from "widgets.slint";
 
 export component PageClock inherits Rectangle {
-    in property <int> idx: 2;
-    x: (root.idx - Ui.page) * ((root.idx - Ui.page) <= 0 ? 395px : 1142px);
-    animate x {
-        duration: 520ms;
-        easing: ease-out;
-    }
-    width: 1142px;
-    height: 404px;
-    property <bool> act: Ui.page == root.idx;
-    opacity: act ? 1.0 : 0.0;
-    animate opacity {
-        duration: 420ms;
-        easing: ease-out;
-        delay: 40ms;
-    }
-
-    // 舱位分隔：内容与发丝线各留 6px 气口（与系统页/Token 页同一节奏）
-    Rectangle {
-        x: 426px;
-        y: 0px;
-        width: 1px;
-        height: 404px;
-        background: Theme.border;
-    }
-    Rectangle {
-        x: 765px;
-        y: 0px;
-        width: 1px;
-        height: 404px;
-        background: Theme.border;
-    }
-
-    // ═══ A 舱 0–420：本机时刻 / 日出日落 ═══
-    SheetHead {
-        x: 0px;
-        y: 0px;
-        width: 420px;
-        title: "本机时刻";
-    }
-    hh := Mono {
-        x: 0px;
-        y: 18px;
-        text: Clk.hh;
-        font-size: 100px;
-        height: 100px;
-        vertical-alignment: TextVerticalAlignment.center;
-        font-weight: 700;
-        color: Theme.emphasis;
-    }
-    colon := Mono {
-        x: hh.x + hh.preferred-width + 1px;
-        y: 18px;
-        text: ":";
-        font-size: 100px;
-        height: 100px;
-        vertical-alignment: TextVerticalAlignment.center;
-        font-weight: 700;
-        color: Theme.emphasis;
-    }
-    mm := Mono {
-        x: colon.x + colon.preferred-width + 1px;
-        y: 18px;
-        text: Clk.mm;
-        font-size: 100px;
-        height: 100px;
-        vertical-alignment: TextVerticalAlignment.center;
-        font-weight: 700;
-        color: Theme.emphasis;
-    }
-    Mono {
-        x: mm.x + mm.preferred-width + 10px;
-        y: 68px;
-        text: Clk.ss;
-        font-size: 26px;
-        height: 26px;
-        vertical-alignment: TextVerticalAlignment.center;
-        font-weight: 700;
-        color: Theme.accent;
-    }
-    Text {
-        x: 0px;
-        y: 136px;
-        text: Clk.date-line;
-        font-size: 16px;
-        font-weight: 700;
-        color: Theme.fg;
-        font-family: Theme.font-body;
-    }
-    Mono {
-        // 与刻度尺（y=170）留 2px 净空：Noto CJK 的行盒比 Menlo 高，原来贴到刻度上
-        x: 0px;
-        y: 154px;
-        width: 420px;
-        height: 14px;
-        text: Clk.sec-str;
-        font-size: 8.5px;
-        color: Theme.muted;
-        horizontal-alignment: TextHorizontalAlignment.right;
-        vertical-alignment: TextVerticalAlignment.center;
-    }
-    // 60 格秒刻度尺：已过格 = 主墨
-    for i in 60: Rectangle {
-        x: i * 7px;
-        y: 170px;
-        width: 3px;
-        height: i * 100.0 / 60.0 < Clk.sec-pct ? 10px : 6px;
-        background: i * 100.0 / 60.0 < Clk.sec-pct ? Theme.emphasis : Theme.track;
-    }
-    Mono {
-        x: 0px;
-        y: 186px;
-        width: 420px;
-        text: Clk.meta1;
-        font-size: 9px;
-        color: Theme.fg;
-    }
-    Mono {
-        x: 0px;
-        y: 200px;
-        width: 420px;
-        text: Clk.meta2;
-        font-size: 8.5px;
-        color: Theme.muted;
-        overflow: elide;
-    }
-    Rectangle {
-        x: 0px;
-        y: 214px;
-        width: 420px;
-        height: 1px;
-        background: Theme.border;
-    }
-
-    SheetHead {
-        x: 0px;
-        y: 222px;
-        width: 420px;
-        title: "日出日落 · 西安";
-        meta: Clk.sun-src;
-        meta-w: 100px;
-    }
-    // 弧线按 420x76 盒 1:1 渲染（地平线在盒内 y=66）
-    Path {
-        x: 0px;
-        y: 252px;
-        width: 420px;
-        height: 76px;
-        fit: ImageFit.preserve;
-        commands: Clk.sun-arc;
-        stroke: Theme.border;
-        stroke-width: 2px;
-        stroke-line-cap: round;
-        fill: transparent;
-    }
-    Rectangle {
-        x: Clk.sun-x * 1px - 4.5px;
-        y: Clk.sun-y * 1px + 247.5px;
-        width: 9px;
-        height: 9px;
-        border-radius: self.width / 2;
-        background: Clk.is-day ? Theme.warning : Theme.muted;
-        Rectangle {
-            x: -3.5px;
-            y: -3.5px;
-            width: parent.width + 7px;
-            height: parent.height + 7px;
-            border-radius: self.width / 2;
-            background: Theme.warning.with-alpha(0.28);
-            opacity: Ui.screen-on ? Clk.sun-halo : 0.0;
-        }
-    }
-    Text {
-        x: 0px;
-        y: 336px;
-        height: 16px;
-        text: "日出";
-        font-size: 8.5px;
-        color: Theme.muted;
-        font-family: Theme.font-body;
-        vertical-alignment: TextVerticalAlignment.center;
-    }
-    Mono {
-        x: 30px;
-        y: 336px;
-        height: 16px;
-        text: Clk.sun-rise;
-        font-size: 13px;
-        font-weight: 700;
-        color: Theme.emphasis;
-        vertical-alignment: TextVerticalAlignment.center;
-    }
-    Text {
-        x: 108px;
-        y: 336px;
-        height: 16px;
-        text: "日落";
-        font-size: 8.5px;
-        color: Theme.muted;
-        font-family: Theme.font-body;
-        vertical-alignment: TextVerticalAlignment.center;
-    }
-    Mono {
-        x: 138px;
-        y: 336px;
-        height: 16px;
-        text: Clk.sun-set;
-        font-size: 13px;
-        font-weight: 700;
-        color: Theme.emphasis;
-        vertical-alignment: TextVerticalAlignment.center;
-    }
-    Mono {
-        x: 214px;
-        y: 336px;
-        width: 206px;
-        height: 16px;
-        text: "昼长 " + Clk.day-len + " · 正午 " + Clk.noon;
-        font-size: 9px;
-        color: Theme.fg;
-        horizontal-alignment: TextHorizontalAlignment.right;
-        vertical-alignment: TextVerticalAlignment.center;
-    }
-    Meter {
-        x: 0px;
-        y: 362px;
-        width: 420px;
-        height: 3px;
-        pct: Clk.phase-pct;
-        tint: Clk.is-day ? Theme.warning : Theme.muted;
-    }
-    Text {
-        x: 0px;
-        y: 372px;
-        width: 250px;
-        height: 14px;
-        text: Clk.phase-line;
-        font-size: 8.5px;
-        color: Theme.muted;
-        font-family: Theme.font-body;
-        overflow: elide;
-        vertical-alignment: TextVerticalAlignment.center;
-    }
-    Mono {
-        x: 250px;
-        y: 372px;
-        width: 170px;
-        height: 14px;
-        text: Clk.tomorrow;
-        font-size: 8px;
-        color: Theme.muted;
-        horizontal-alignment: TextHorizontalAlignment.right;
-        overflow: elide;
-        vertical-alignment: TextVerticalAlignment.center;
-    }
-
-    // ═══ B 舱 433–759：天气 / 电池 ═══
-    SheetHead {
-        x: 433px;
-        y: 0px;
-        width: 326px;
-        title: "天气 · 西安";
-        meta: Clk.w-note;
-        meta-w: 96px;
-    }
-    wtemp := Mono {
-        x: 433px;
-        y: 24px;
-        text: Clk.w-temp;
-        font-size: 40px;
-        height: 40px;
-        vertical-alignment: TextVerticalAlignment.center;
-        font-weight: 700;
-        color: Clk.w-temp-c >= 35.0 ? Theme.error : (Clk.w-temp-c >= 28.0 ? Theme.warning : (Clk.w-temp-c <= 0.0 ? Theme.accent : Theme.emphasis));
-    }
-    Text {
-        x: wtemp.x + wtemp.preferred-width + 4px;
-        y: 40px;
-        text: "°C";
-        font-size: 11px;
-        color: Theme.muted;
-        font-family: Theme.font-body;
-    }
-    Text {
-        x: wtemp.x + wtemp.preferred-width + 30px;
-        y: 42px;
-        width: 110px;
-        text: Clk.w-desc;
-        font-size: 12px;
-        font-weight: 700;
-        color: Clk.w-wet ? Theme.info : Theme.fg;
-        font-family: Theme.font-body;
-        overflow: elide;
-    }
-    Text {
-        x: 433px;
-        y: 26px;
-        width: 326px;
-        height: 16px;
-        text: Clk.w-feels;
-        font-size: 9px;
-        color: Theme.fg;
-        font-family: Theme.font-body;
-        horizontal-alignment: TextHorizontalAlignment.right;
-        vertical-alignment: TextVerticalAlignment.center;
-    }
-    Text {
-        x: 433px;
-        y: 44px;
-        width: 326px;
-        height: 16px;
-        text: Clk.w-wind;
-        font-size: 8.5px;
-        color: Theme.muted;
-        font-family: Theme.font-body;
-        horizontal-alignment: TextHorizontalAlignment.right;
-        vertical-alignment: TextVerticalAlignment.center;
-    }
-    Text {
-        x: 433px;
-        y: 82px;
-        width: 326px;
-        height: 16px;
-        text: Clk.w-range;
-        font-size: 9px;
-        color: Theme.fg;
-        font-family: Theme.font-body;
-        overflow: elide;
-        vertical-alignment: TextVerticalAlignment.center;
-    }
-    Text {
-        x: 433px;
-        y: 98px;
-        width: 326px;
-        height: 16px;
-        text: Clk.w-extra;
-        font-size: 8px;
-        color: Theme.muted;
-        font-family: Theme.font-body;
-        overflow: elide;
-        vertical-alignment: TextVerticalAlignment.center;
-    }
-    Rectangle {
-        x: 433px;
-        y: 118px;
-        width: 326px;
-        height: 1px;
-        background: Theme.border;
-    }
-
-    SheetHead {
-        x: 433px;
-        y: 126px;
-        width: 326px;
-        title: "电池";
-        meta: Sys.bat-pill;
-        meta-w: 64px;
-    }
-    RingGauge {
-        x: 433px;
-        y: 154px;
-        width: 120px;
-        height: 120px;
-        val-arc: Sys.bat-ring;
-        tint: Sys.bat-pct < 20 ? Theme.error : (Sys.bat-pct < 50 ? Theme.warning : Theme.emphasis);
-        label: Sys.bat-str;
-        sub: "电量 %";
-    }
-    Text {
-        x: 567px;
-        y: 156px;
-        width: 192px;
-        height: 18px;
-        text: Sys.bat-remain;
-        font-size: 12px;
-        font-weight: 700;
-        color: Theme.fg;
-        font-family: Theme.font-body;
-        overflow: elide;
-        vertical-alignment: TextVerticalAlignment.center;
-    }
-    Mono {
-        x: 567px;
-        y: 176px;
-        width: 192px;
-        text: Sys.bat-voltage + "V · " + Sys.bat-current + "mA";
-        font-size: 8px;
-        color: Theme.muted;
-    }
-    Mono {
-        x: 567px;
-        y: 190px;
-        width: 192px;
-        text: Sys.bat-power-str + " · " + Sys.bat-temp-str;
-        font-size: 8px;
-        color: Theme.muted;
-    }
-    Mono {
-        x: 567px;
-        y: 208px;
-        width: 192px;
-        text: Sys.bat-protocol == "" ? "协议 --" : "协议 " + Sys.bat-protocol;
-        font-size: 8.5px;
-        font-weight: 700;
-        color: Sys.bat-protocol == "" ? Theme.muted : Theme.fg;
-    }
-    Mono {
-        x: 567px;
-        y: 226px;
-        width: 192px;
-        text: Sys.bat-limit;
-        font-size: 8px;
-        color: Theme.muted;
-        overflow: elide;
-    }
-    Mono {
-        x: 567px;
-        y: 240px;
-        width: 192px;
-        text: Sys.bat-limit2;
-        font-size: 8px;
-        color: Theme.muted;
-        overflow: elide;
-    }
-    Rectangle {
-        x: 433px;
-        y: 288px;
-        width: 326px;
-        height: 1px;
-        background: Theme.border;
-    }
-    Text {
-        x: 433px;
-        y: 298px;
-        text: Sys.bat-charging ? "充电电压" : "电池电压";
-        font-size: 8px;
-        color: Theme.muted;
-        font-family: Theme.font-body;
-    }
-    Mono {
-        x: 433px;
-        y: 310px;
-        width: 104px;
-        height: 16px;
-        text: Sys.bat-chg-v;
-        font-size: 11px;
-        font-weight: 700;
-        color: Theme.fg;
-        vertical-alignment: TextVerticalAlignment.center;
-    }
-    Text {
-        x: 541px;
-        y: 298px;
-        text: Sys.bat-charging ? "充电电流" : "电池电流";
-        font-size: 8px;
-        color: Theme.muted;
-        font-family: Theme.font-body;
-    }
-    Mono {
-        x: 541px;
-        y: 310px;
-        width: 104px;
-        height: 16px;
-        text: Sys.bat-chg-i;
-        font-size: 11px;
-        font-weight: 700;
-        color: Theme.fg;
-        vertical-alignment: TextVerticalAlignment.center;
-    }
-    Text {
-        x: 649px;
-        y: 298px;
-        text: "充电功率";
-        font-size: 8px;
-        color: Theme.muted;
-        font-family: Theme.font-body;
-    }
-    Mono {
-        x: 649px;
-        y: 310px;
-        width: 110px;
-        height: 16px;
-        text: Sys.bat-chg-p;
-        font-size: 11px;
-        font-weight: 700;
-        color: Theme.fg;
-        vertical-alignment: TextVerticalAlignment.center;
-    }
-    Text {
-        x: 433px;
-        y: 336px;
-        text: "充电协议";
-        font-size: 8px;
-        color: Theme.muted;
-        font-family: Theme.font-body;
-    }
-    Mono {
-        x: 433px;
-        y: 348px;
-        width: 326px;
-        height: 16px;
-        text: Sys.bat-protocol == "" ? "--" : Sys.bat-protocol;
-        font-size: 11px;
-        font-weight: 700;
-        color: Sys.bat-protocol == "" ? Theme.muted : Theme.fg;
-        vertical-alignment: TextVerticalAlignment.center;
-    }
-
-    // ═══ C 舱 772–1142：时间进度 / 世界时钟 ═══
-    SheetHead {
-        x: 772px;
-        y: 0px;
-        width: 370px;
-        title: "时间进度";
-    }
-    for pr[i] in Clk.prog: Rectangle {
-        x: 772px;
-        y: 28px + i * 36px;
-        width: 370px;
-        height: 32px;
-        Text {
-            x: 0px;
-            y: 0px;
-            width: 48px;
-            height: 100%;
-            text: pr.label;
-            font-size: 9.5px;
-            color: Theme.muted;
-            font-family: Theme.font-body;
-            vertical-alignment: TextVerticalAlignment.center;
-        }
-        Meter {
-            x: 52px;
-            y: 14px;
-            width: 188px;
-            height: 4px;
-            pct: pr.pct;
-            tint: Theme.emphasis;
-        }
-        Mono {
-            x: 244px;
-            y: 0px;
-            width: 52px;
-            height: 100%;
-            text: pr.pct-str + "%";
-            font-size: 11px;
-            font-weight: 700;
-            color: Theme.emphasis;
-            horizontal-alignment: TextHorizontalAlignment.right;
-            vertical-alignment: TextVerticalAlignment.center;
-        }
-        Mono {
-            x: 300px;
-            y: 0px;
-            width: 70px;
-            height: 100%;
-            text: pr.left;
-            font-size: 8px;
-            color: Theme.muted;
-            horizontal-alignment: TextHorizontalAlignment.right;
-            vertical-alignment: TextVerticalAlignment.center;
-        }
-    }
-    Rectangle {
-        x: 772px;
-        y: 184px;
-        width: 370px;
-        height: 1px;
-        background: Theme.border;
-    }
-
-    SheetHead {
-        x: 772px;
-        y: 192px;
-        width: 370px;
-        title: "世界时钟";
-        meta: "\{Clk.world.length} 城市";
-        meta-w: 64px;
-    }
-    for w[i] in Clk.world: Rectangle {
-        x: 772px + Math.mod(i, 2) * 188px;
-        y: 220px + Math.floor(i / 2) * 44px;
-        width: 182px;
-        height: 40px;
-        Text {
-            x: 0px;
-            y: 0px;
-            width: 96px;
-            height: 100%;
-            text: w.name + w.mark;
-            font-size: 10.5px;
-            font-weight: 600;
-            color: Theme.fg;
-            font-family: Theme.font-body;
-            overflow: elide;
-            vertical-alignment: TextVerticalAlignment.center;
-        }
-        Mono {
-            x: 98px;
-            y: 0px;
-            width: 40px;
-            height: 100%;
-            text: w.offset;
-            font-size: 7.5px;
-            color: Theme.muted;
-            horizontal-alignment: TextHorizontalAlignment.right;
-            vertical-alignment: TextVerticalAlignment.center;
-        }
-        Mono {
-            x: 140px;
-            y: 0px;
-            width: 42px;
-            height: 100%;
-            text: w.time;
-            font-size: 14px;
-            font-weight: 700;
-            color: Theme.emphasis;
-            horizontal-alignment: TextHorizontalAlignment.right;
-            vertical-alignment: TextVerticalAlignment.center;
-        }
-    }
-    Mono {
-        x: 772px;
-        y: 366px;
-        width: 370px;
-        height: 16px;
-        text: Clk.tomorrow;
-        font-size: 8.5px;
-        color: Theme.muted;
-        vertical-alignment: TextVerticalAlignment.center;
-    }
-}
-
-export component PageClockP inherits Rectangle {
     in property <int> idx: 2;
     x: (root.idx - Ui.page) * ((root.idx - Ui.page) <= 0 ? 256px : 508px);
     animate x {
@@ -662,18 +28,28 @@ export component PageClockP inherits Rectangle {
         width: 508px;
         title: "本机时刻";
     }
-    hh := Mono {
+    hh1 := FlipText {
         x: 0px;
         y: 28px;
-        text: Clk.hh;
+        text: Clk.hh1;
         font-size: 140px;
         height: 140px;
-        vertical-alignment: TextVerticalAlignment.center;
         font-weight: 700;
-        color: Theme.emphasis;
+        ink: Theme.emphasis;
+        animate-enabled: Ui.page == root.idx;
+    }
+    hh2 := FlipText {
+        x: hh1.x + hh1.width;
+        y: 28px;
+        text: Clk.hh2;
+        font-size: 140px;
+        height: 140px;
+        font-weight: 700;
+        ink: Theme.emphasis;
+        animate-enabled: Ui.page == root.idx;
     }
     colon := Mono {
-        x: hh.x + hh.preferred-width + 2px;
+        x: hh2.x + hh2.width + 2px;
         y: 28px;
         text: ":";
         font-size: 140px;
@@ -682,25 +58,45 @@ export component PageClockP inherits Rectangle {
         font-weight: 700;
         color: Theme.emphasis;
     }
-    mm := Mono {
+    mm1 := FlipText {
         x: colon.x + colon.preferred-width + 2px;
         y: 28px;
-        text: Clk.mm;
+        text: Clk.mm1;
         font-size: 140px;
         height: 140px;
-        vertical-alignment: TextVerticalAlignment.center;
         font-weight: 700;
-        color: Theme.emphasis;
+        ink: Theme.emphasis;
+        animate-enabled: Ui.page == root.idx;
     }
-    Mono {
-        x: mm.x + mm.preferred-width + 14px;
+    mm2 := FlipText {
+        x: mm1.x + mm1.width;
+        y: 28px;
+        text: Clk.mm2;
+        font-size: 140px;
+        height: 140px;
+        font-weight: 700;
+        ink: Theme.emphasis;
+        animate-enabled: Ui.page == root.idx;
+    }
+    ss1 := FlipText {
+        x: mm2.x + mm2.width + 14px;
         y: 96px;
-        text: Clk.ss;
+        text: Clk.ss1;
         font-size: 34px;
         height: 34px;
-        vertical-alignment: TextVerticalAlignment.center;
         font-weight: 700;
-        color: Theme.accent;
+        ink: Theme.accent;
+        animate-enabled: Ui.page == root.idx;
+    }
+    ss2 := FlipText {
+        x: ss1.x + ss1.width;
+        y: 96px;
+        text: Clk.ss2;
+        font-size: 34px;
+        height: 34px;
+        font-weight: 700;
+        ink: Theme.accent;
+        animate-enabled: Ui.page == root.idx;
     }
     Text {
         x: 0px;
@@ -769,18 +165,18 @@ export component PageClockP inherits Rectangle {
         meta: Sys.bat-pill;
         meta-w: 64px;
     }
-    wtemp := Mono {
+    wtemp := FlipText {
         x: 0px;
         y: 332px;
         text: Clk.w-temp;
         font-size: 40px;
         height: 40px;
-        vertical-alignment: TextVerticalAlignment.center;
         font-weight: 700;
-        color: Clk.w-temp-c >= 35.0 ? Theme.error : (Clk.w-temp-c >= 28.0 ? Theme.warning : (Clk.w-temp-c <= 0.0 ? Theme.accent : Theme.emphasis));
+        ink: Clk.w-temp-c >= 35.0 ? Theme.error : (Clk.w-temp-c >= 28.0 ? Theme.warning : (Clk.w-temp-c <= 0.0 ? Theme.accent : Theme.emphasis));
+        animate-enabled: Ui.page == root.idx;
     }
     Text {
-        x: wtemp.x + wtemp.preferred-width + 5px;
+        x: wtemp.x + wtemp.width + 5px;
         y: 348px;
         text: "°C";
         font-size: 12px;
@@ -788,7 +184,7 @@ export component PageClockP inherits Rectangle {
         font-family: Theme.font-body;
     }
     Text {
-        x: wtemp.x + wtemp.preferred-width + 34px;
+        x: wtemp.x + wtemp.width + 34px;
         y: 352px;
         text: Clk.w-desc;
         font-size: 13px;
@@ -847,6 +243,7 @@ export component PageClockP inherits Rectangle {
         tint: Sys.bat-pct < 20 ? Theme.error : (Sys.bat-pct < 50 ? Theme.warning : Theme.emphasis);
         label: Sys.bat-str;
         sub: "电量 %";
+        animate-enabled: Ui.page == root.idx;
     }
     Text {
         x: 396px;
@@ -921,7 +318,7 @@ export component PageClockP inherits Rectangle {
             pct: pr.pct;
             tint: Theme.emphasis;
         }
-        Mono {
+        FlipText {
             x: 348px;
             y: 0px;
             width: 66px;
@@ -929,9 +326,9 @@ export component PageClockP inherits Rectangle {
             text: pr.pct-str + "%";
             font-size: 11px;
             font-weight: 700;
-            color: Theme.emphasis;
-            horizontal-alignment: TextHorizontalAlignment.right;
-            vertical-alignment: TextVerticalAlignment.center;
+            ink: Theme.emphasis;
+            h-align: TextHorizontalAlignment.right;
+            animate-enabled: Ui.page == root.idx;
         }
         Mono {
             x: 420px;
@@ -991,7 +388,7 @@ export component PageClockP inherits Rectangle {
             horizontal-alignment: TextHorizontalAlignment.right;
             vertical-alignment: TextVerticalAlignment.center;
         }
-        Mono {
+        FlipText {
             x: 168px;
             y: 0px;
             width: 78px;
@@ -999,9 +396,9 @@ export component PageClockP inherits Rectangle {
             text: w.time;
             font-size: 15px;
             font-weight: 700;
-            color: Theme.emphasis;
-            horizontal-alignment: TextHorizontalAlignment.right;
-            vertical-alignment: TextVerticalAlignment.center;
+            ink: Theme.emphasis;
+            h-align: TextHorizontalAlignment.right;
+            animate-enabled: Ui.page == root.idx;
         }
     }
     Rectangle {
@@ -1061,15 +458,15 @@ export component PageClockP inherits Rectangle {
         font-family: Theme.font-body;
         vertical-alignment: TextVerticalAlignment.center;
     }
-    Mono {
+    FlipText {
         x: 30px;
         y: 932px;
         height: 16px;
         text: Clk.sun-rise;
         font-size: 14px;
         font-weight: 700;
-        color: Theme.emphasis;
-        vertical-alignment: TextVerticalAlignment.center;
+        ink: Theme.emphasis;
+        animate-enabled: Ui.page == root.idx;
     }
     Text {
         x: 120px;
@@ -1081,15 +478,15 @@ export component PageClockP inherits Rectangle {
         font-family: Theme.font-body;
         vertical-alignment: TextVerticalAlignment.center;
     }
-    Mono {
+    FlipText {
         x: 150px;
         y: 932px;
         height: 16px;
         text: Clk.sun-set;
         font-size: 14px;
         font-weight: 700;
-        color: Theme.emphasis;
-        vertical-alignment: TextVerticalAlignment.center;
+        ink: Theme.emphasis;
+        animate-enabled: Ui.page == root.idx;
     }
     Mono {
         x: 240px;

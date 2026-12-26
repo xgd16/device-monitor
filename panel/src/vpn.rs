@@ -13,9 +13,13 @@
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel, Weak};
+use slint::{ComponentHandle, Model, SharedString, Weak};
 
-use crate::{App, BASE, Sys, Vpn, VpnNode, clean_proxy, fetch_json_timeout, tracing_or_log};
+use crate::api::{fetch_json_timeout, post_json, post_unit};
+use crate::config::BASE;
+use crate::format::clean_proxy;
+use crate::runtime::{UiInEventLoop, spawn_named, sync_model, tracing_or_log};
+use crate::{App, Sys, Vpn, VpnNode};
 
 const OPTIONS_TIMEOUT: Duration = Duration::from_secs(6);
 const ACTION_TIMEOUT: Duration = Duration::from_secs(10);
@@ -50,6 +54,10 @@ pub fn init(app: &App, weak: Weak<App>, demo: bool) {
             pick(&w, name.to_string(), kind.to_string(), leaf.to_string(), demo);
         });
     }
+    {
+        let w = weak.clone();
+        app.global::<Vpn>().on_update_subscription(move || update_subscription(&w, demo));
+    }
 }
 
 fn open(w: &Weak<App>, demo: bool) {
@@ -58,6 +66,8 @@ fn open(w: &Weak<App>, demo: bool) {
     g.set_visible(true);
     g.set_busy(false);
     g.set_testing(false);
+    g.set_updating(false);
+    g.set_update_msg("".into());
     g.set_error("".into());
     load(w, demo);
 }
@@ -81,17 +91,17 @@ fn load(w: &Weak<App>, demo: bool) {
     let mode = g.get_mode().to_string();
 
     let w2 = w.clone();
-    std::thread::spawn(move || {
+    spawn_named("vpn-load", move || {
         let result = if demo {
             Ok(demo_payload(&mode))
         } else {
             fetch_json_timeout(&format!("{BASE}/mihomo/options"), OPTIONS_TIMEOUT)
         };
-        let _ = w2.upgrade_in_event_loop(move |ui| {
+        let _ = w2.ui_in_event_loop(move |ui| {
             let g = ui.global::<Vpn>();
             g.set_loading(false);
             match result {
-                Ok(v) => apply_options(&ui, &v),
+                Ok(v) => apply_options(ui, &v),
                 Err(e) => {
                     tracing_or_log(&format!("[vpn] 读取节点失败: {e}"));
                     g.set_error(format!("读取节点失败：{e}").into());
@@ -159,7 +169,7 @@ fn apply_options(ui: &App, v: &Value) {
     g.set_group(group.into());
     g.set_selection(selection_text.clone().into());
     g.set_status(status.into());
-    g.set_nodes(ModelRc::new(VecModel::from(rows)));
+    g.set_nodes(sync_model(g.get_nodes(), rows));
     g.set_loading(false);
     g.set_busy(false);
     g.set_error("".into());
@@ -196,18 +206,18 @@ fn test_delay(w: &Weak<App>, demo: bool) {
 
     let mode = g.get_mode().to_string();
     let w2 = w.clone();
-    std::thread::spawn(move || {
+    spawn_named("vpn-delay", move || {
         let result = if demo {
             Ok(demo_payload(&mode))
         } else {
-            post_json_value(&format!("{BASE}/mihomo/delay"), "{}", DELAY_TIMEOUT)
+            post_json(&format!("{BASE}/mihomo/delay"), &json!({}), DELAY_TIMEOUT)
         };
-        let _ = w2.upgrade_in_event_loop(move |ui| {
+        let _ = w2.ui_in_event_loop(move |ui| {
             let g = ui.global::<Vpn>();
             g.set_testing(false);
             match result {
                 Ok(data) => {
-                    apply_options(&ui, &data);
+                    apply_options(ui, &data);
                     let g = ui.global::<Vpn>();
                     let count = g.get_nodes().row_count();
                     g.set_status(format!("{count} 个可选 · 已按延迟排序").into());
@@ -231,18 +241,14 @@ fn set_mode(w: &Weak<App>, mode: String, demo: bool) {
     g.set_error("".into());
 
     let w2 = w.clone();
-    std::thread::spawn(move || {
+    spawn_named("vpn-mode", move || {
         let result = if demo {
             Ok(())
         } else {
-            post_json(
-                &format!("{BASE}/mihomo/mode"),
-                &json!({ "mode": mode }).to_string(),
-                ACTION_TIMEOUT,
-            )
+            post_unit(&format!("{BASE}/mihomo/mode"), &json!({ "mode": mode }), ACTION_TIMEOUT)
         };
         let w_ui = w2.clone();
-        let _ = w2.upgrade_in_event_loop(move |ui| {
+        let _ = w2.ui_in_event_loop(move |ui| {
             if let Err(e) = result {
                 tracing_or_log(&format!("[vpn] 切换模式失败: {e}"));
                 let g = ui.global::<Vpn>();
@@ -251,7 +257,7 @@ fn set_mode(w: &Weak<App>, mode: String, demo: bool) {
                 return;
             }
             if demo {
-                apply_options(&ui, &demo_payload(&mode));
+                apply_options(ui, &demo_payload(&mode));
             } else {
                 // 模式变了，顶层组和列表都可能变（rule→Proxy，global→GLOBAL），重新拉
                 load(&w_ui, false);
@@ -274,17 +280,17 @@ fn pick(w: &Weak<App>, name: String, kind: String, leaf: String, demo: bool) {
     g.set_error("".into());
 
     let w2 = w.clone();
-    std::thread::spawn(move || {
+    spawn_named("vpn-select", move || {
         let result = if demo {
             Ok(())
         } else {
-            post_json(
+            post_unit(
                 &format!("{BASE}/mihomo/select"),
-                &json!({ "group": group, "name": name }).to_string(),
+                &json!({ "group": group, "name": name }),
                 ACTION_TIMEOUT,
             )
         };
-        let _ = w2.upgrade_in_event_loop(move |ui| {
+        let _ = w2.ui_in_event_loop(move |ui| {
             let g = ui.global::<Vpn>();
             g.set_busy(false);
             match result {
@@ -340,28 +346,66 @@ fn mode_label(mode: &str) -> &'static str {
     }
 }
 
+/// 更新订阅：POST /api/mihomo/subscription/update（最长约 1 分钟，后台线程执行）。
+fn update_subscription(w: &Weak<App>, demo: bool) {
+    let Some(ui) = w.upgrade() else { return };
+    let g = ui.global::<Vpn>();
+    if g.get_busy() || g.get_testing() || g.get_loading() || g.get_updating() {
+        return;
+    }
+    g.set_updating(true);
+    g.set_error("".into());
+    g.set_update_msg("".into());
+    tracing_or_log("[vpn] 更新订阅 → 请求");
+
+    let w2 = w.clone();
+    std::thread::Builder::new()
+        .name("vpn-sub-update".into())
+        .spawn(move || {
+            let result = if demo {
+                std::thread::sleep(Duration::from_millis(500));
+                Ok(json!({ "output": "演示订阅已同步", "last_update": "" }))
+            } else {
+                post_json(
+                    &format!("{BASE}/mihomo/subscription/update"),
+                    &json!({}),
+                    Duration::from_secs(65),
+                )
+            };
+            let w_ui = w2.clone();
+            let _ = w2.ui_in_event_loop(move |ui| {
+                let g = ui.global::<Vpn>();
+                g.set_updating(false);
+                match result {
+                    Ok(v) => {
+                        let out = v.get("output").and_then(Value::as_str).unwrap_or("").trim().to_string();
+                        let last = v.get("last_update").and_then(Value::as_str).unwrap_or("").to_string();
+                        let first = out.lines().next().unwrap_or("").trim();
+                        let mut msg = if first.is_empty() {
+                            "订阅已更新".to_string()
+                        } else {
+                            format!("订阅已更新：{first}")
+                        };
+                        if !last.is_empty() {
+                            msg = format!("{msg} · {last}");
+                        }
+                        tracing_or_log(&format!("[vpn] 更新订阅成功：{msg}"));
+                        g.set_update_msg(msg.into());
+                        // 拉取更新后的节点/策略组
+                        load(&w_ui, demo);
+                    }
+                    Err(e) => {
+                        tracing_or_log(&format!("[vpn] 更新订阅失败: {e}"));
+                        g.set_error(format!("更新订阅失败：{e}").into());
+                    }
+                }
+            });
+        })
+        .ok();
+}
+
 fn field_str(v: &Value, key: &str) -> String {
     v.get(key).and_then(Value::as_str).unwrap_or("").to_string()
-}
-
-fn post_json(url: &str, body: &str, timeout: Duration) -> Result<(), String> {
-    post_json_value(url, body, timeout).map(|_| ())
-}
-
-/// POST 并返回统一响应里的 `data`（测延迟接口返回更新后的 options）。
-fn post_json_value(url: &str, body: &str, timeout: Duration) -> Result<Value, String> {
-    let resp = ureq::post(url)
-        .timeout(timeout)
-        .set("Content-Type", "application/json")
-        .send_string(body)
-        .map_err(|e| format!("{url}: {e}"))?;
-    let text = resp.into_string().map_err(|e| format!("读取 {url}: {e}"))?;
-    let v: Value = serde_json::from_str(&text).map_err(|e| format!("解析 {url}: {e}"))?;
-    if v.get("code").and_then(|c| c.as_i64()).unwrap_or(-1) != 0 {
-        let msg = v.get("error").and_then(|e| e.as_str()).unwrap_or(&text);
-        return Err(msg.to_string());
-    }
-    Ok(v.get("data").cloned().unwrap_or(Value::Null))
 }
 
 /// 预览用合成数据：结构与 /api/mihomo/options 一致。

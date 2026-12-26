@@ -25,6 +25,44 @@ const SIGNALS = [
 const PAGE_SIZE = 30;
 const COMPACT_ROWS = 10;
 
+interface SortIconProps {
+  col: SortKey;
+  sortKey: SortKey;
+  sortDir: SortDir;
+}
+
+function SortIcon({ col, sortKey, sortDir }: SortIconProps) {
+  if (sortKey !== col) return <span className="opacity-20 ml-0.5">↕</span>;
+  return <span className="opacity-60 ml-0.5">{sortDir === 'asc' ? '↑' : '↓'}</span>;
+}
+
+interface ThSortProps extends SortIconProps {
+  label: string;
+  align?: 'text-right' | 'text-left';
+  className?: string;
+  onSort: (key: SortKey) => void;
+}
+
+function ThSort({
+  col,
+  label,
+  align = 'text-right',
+  className = '',
+  sortKey,
+  sortDir,
+  onSort,
+}: ThSortProps) {
+  return (
+    <th
+      className={`${align} cursor-pointer font-mono text-[10px] whitespace-nowrap select-none opacity-50 hover:opacity-80 sm:text-[11px] ${className}`}
+      onClick={() => onSort(col)}
+    >
+      {label}
+      <SortIcon col={col} sortKey={sortKey} sortDir={sortDir} />
+    </th>
+  );
+}
+
 export function ProcessManager({ processes, onRefresh, compact = false }: ProcessManagerProps) {
   const [search, setSearch] = useState('');
   const [sortKey, setSortKey] = useState<SortKey>('cpu_usage');
@@ -56,15 +94,15 @@ export function ProcessManager({ processes, onRefresh, compact = false }: Proces
       );
     }
     return [...list].sort((a, b) => {
-      let va = a[sortKey];
-      let vb = b[sortKey];
-      if (typeof va === 'string') {
-        va = va.toLowerCase() as any;
-        vb = (vb as string).toLowerCase() as any;
+      const va = a[sortKey];
+      const vb = b[sortKey];
+      let cmp: number;
+      if (typeof va === 'string' && typeof vb === 'string') {
+        cmp = va.toLowerCase().localeCompare(vb.toLowerCase());
+      } else {
+        cmp = Number(va) - Number(vb);
       }
-      if (va < vb) return sortDir === 'asc' ? -1 : 1;
-      if (va > vb) return sortDir === 'asc' ? 1 : -1;
-      return 0;
+      return sortDir === 'asc' ? cmp : -cmp;
     });
   }, [processes, search, sortKey, sortDir]);
 
@@ -105,31 +143,6 @@ export function ProcessManager({ processes, onRefresh, compact = false }: Proces
       }
     },
     [onRefresh],
-  );
-
-  const SortIcon = ({ col }: { col: SortKey }) => {
-    if (sortKey !== col) return <span className="opacity-20 ml-0.5">↕</span>;
-    return <span className="opacity-60 ml-0.5">{sortDir === 'asc' ? '↑' : '↓'}</span>;
-  };
-
-  const ThSort = ({
-    col,
-    label,
-    align = 'text-right',
-    className = '',
-  }: {
-    col: SortKey;
-    label: string;
-    align?: 'text-right' | 'text-left';
-    className?: string;
-  }) => (
-    <th
-      className={`${align} cursor-pointer font-mono text-[10px] whitespace-nowrap select-none opacity-50 hover:opacity-80 sm:text-[11px] ${className}`}
-      onClick={() => toggleSort(col)}
-    >
-      {label}
-      <SortIcon col={col} />
-    </th>
   );
 
   return (
@@ -176,13 +189,64 @@ export function ProcessManager({ processes, onRefresh, compact = false }: Proces
         <table className="w-full text-left">
           <thead>
             <tr className="border-y border-default-100 bg-default-50">
-              <ThSort col="pid" label="PID" className="pl-4 sm:pl-5" />
-              <ThSort col="name" label="名称" align="text-left" className="w-full pl-2" />
-              <ThSort col="status" label="状态" />
-              <ThSort col="cpu_usage" label="CPU%" />
-              <ThSort col="memory_mb" label="内存" />
-              {!compact && <ThSort col="threads" label="线程" className="hidden sm:table-cell" />}
-              {!compact && <ThSort col="ppid" label="PPID" className="hidden md:table-cell" />}
+              <ThSort
+                col="pid"
+                label="PID"
+                sortKey={sortKey}
+                sortDir={sortDir}
+                onSort={toggleSort}
+                className="pl-4 sm:pl-5"
+              />
+              <ThSort
+                col="name"
+                label="名称"
+                sortKey={sortKey}
+                sortDir={sortDir}
+                onSort={toggleSort}
+                align="text-left"
+                className="w-full pl-2"
+              />
+              <ThSort
+                col="status"
+                label="状态"
+                sortKey={sortKey}
+                sortDir={sortDir}
+                onSort={toggleSort}
+              />
+              <ThSort
+                col="cpu_usage"
+                label="CPU%"
+                sortKey={sortKey}
+                sortDir={sortDir}
+                onSort={toggleSort}
+              />
+              <ThSort
+                col="memory_mb"
+                label="内存"
+                sortKey={sortKey}
+                sortDir={sortDir}
+                onSort={toggleSort}
+              />
+              {!compact && (
+                <ThSort
+                  col="threads"
+                  label="线程"
+                  sortKey={sortKey}
+                  sortDir={sortDir}
+                  onSort={toggleSort}
+                  className="hidden sm:table-cell"
+                />
+              )}
+              {!compact && (
+                <ThSort
+                  col="ppid"
+                  label="PPID"
+                  sortKey={sortKey}
+                  sortDir={sortDir}
+                  onSort={toggleSort}
+                  className="hidden md:table-cell"
+                />
+              )}
               {!compact && (
                 <th className="pr-4 sm:pr-5 text-right font-mono text-[10px] whitespace-nowrap opacity-50">
                   操作

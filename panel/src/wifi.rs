@@ -16,7 +16,11 @@ use std::time::Duration;
 use serde_json::Value;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel, Weak};
 
-use crate::{App, BASE, Wifi, WifiRow, apply_wifi, fetch_json_timeout, tracing_or_log};
+use crate::api::{fetch_json_timeout, post_json};
+use crate::config::BASE;
+use crate::poll::apply_wifi;
+use crate::runtime::{UiInEventLoop, spawn_named, sync_model, tracing_or_log};
+use crate::{App, Sys, Wifi, WifiRow};
 
 /// 在途扫描代次：关页/重扫时自增，旧线程的结果直接丢弃。
 static SCAN_GEN: AtomicU64 = AtomicU64::new(0);
@@ -46,50 +50,6 @@ pub fn init(app: &App, weak: Weak<App>, demo: bool) {
     }
     {
         let w = weak.clone();
-        app.global::<Wifi>().on_key(move |ch: SharedString| {
-            let Some(ui) = w.upgrade() else { return };
-            let g = ui.global::<Wifi>();
-            if g.get_connecting() {
-                return;
-            }
-            // 只接受 ASCII 可见字符（WPA 密码规范；也避免中文输入串进密码框）
-            if ch.is_empty() || !ch.chars().all(|c| c.is_ascii_graphic() || c == ' ') {
-                return;
-            }
-            let mut pass = g.get_password().to_string();
-            if pass.chars().count() >= 63 {
-                return;
-            }
-            pass.push_str(&ch);
-            apply_password(&ui, &pass);
-        });
-    }
-    {
-        let w = weak.clone();
-        app.global::<Wifi>().on_backspace(move || {
-            let Some(ui) = w.upgrade() else { return };
-            let g = ui.global::<Wifi>();
-            if g.get_connecting() {
-                return;
-            }
-            let mut chars: Vec<char> = g.get_password().chars().collect();
-            chars.pop();
-            let pass: String = chars.into_iter().collect();
-            apply_password(&ui, &pass);
-        });
-    }
-    {
-        let w = weak.clone();
-        app.global::<Wifi>().on_clear_pass(move || {
-            let Some(ui) = w.upgrade() else { return };
-            if ui.global::<Wifi>().get_connecting() {
-                return;
-            }
-            apply_password(&ui, "");
-        });
-    }
-    {
-        let w = weak.clone();
         app.global::<Wifi>().on_toggle_show(move || {
             let Some(ui) = w.upgrade() else { return };
             let g = ui.global::<Wifi>();
@@ -113,8 +73,29 @@ pub fn init(app: &App, weak: Weak<App>, demo: bool) {
             }
             g.set_pass_view(false);
             g.set_error("".into());
+            crate::keyboard::cancel(&ui);
             apply_password(&ui, "");
         });
+    }
+    {
+        let w = weak.clone();
+        app.global::<Wifi>().on_disconnect(move || disconnect(&w, demo));
+    }
+    {
+        let w = weak.clone();
+        app.global::<Wifi>().on_ask_forget(move || ask_forget(&w));
+    }
+    {
+        let w = weak.clone();
+        app.global::<Wifi>().on_cancel_forget(move || {
+            if let Some(ui) = w.upgrade() {
+                ui.global::<Wifi>().set_forget_confirm(false);
+            }
+        });
+    }
+    {
+        let w = weak.clone();
+        app.global::<Wifi>().on_confirm_forget(move || confirm_forget(&w, demo));
     }
 }
 
@@ -130,6 +111,46 @@ fn apply_password(ui: &App, pass: &str) {
     g.set_pass_display(password_display(pass, show).into());
 }
 
+/// 公共键盘（`keyboard.rs`）派发过来的字符：追加到密码串（仅 ASCII 可见字符 / 空格，最多 63）。
+pub(crate) fn keyboard_char(w: &Weak<App>, ch: &str) {
+    let Some(ui) = w.upgrade() else { return };
+    let g = ui.global::<Wifi>();
+    if g.get_connecting() {
+        return;
+    }
+    if ch.is_empty() || !ch.chars().all(|c| c.is_ascii_graphic() || c == ' ') {
+        return;
+    }
+    let mut pass = g.get_password().to_string();
+    if pass.chars().count() >= 63 {
+        return;
+    }
+    pass.push_str(ch);
+    apply_password(&ui, &pass);
+}
+
+/// 公共键盘（`keyboard.rs`）派发过来的退格（含长按连发）。
+pub(crate) fn keyboard_backspace(w: &Weak<App>) {
+    let Some(ui) = w.upgrade() else { return };
+    let g = ui.global::<Wifi>();
+    if g.get_connecting() {
+        return;
+    }
+    let mut chars: Vec<char> = g.get_password().chars().collect();
+    chars.pop();
+    let pass: String = chars.into_iter().collect();
+    apply_password(&ui, &pass);
+}
+
+/// 公共键盘（`keyboard.rs`）派发过来的「清空」。
+pub(crate) fn keyboard_clear(w: &Weak<App>) {
+    let Some(ui) = w.upgrade() else { return };
+    if ui.global::<Wifi>().get_connecting() {
+        return;
+    }
+    apply_password(&ui, "");
+}
+
 /// 打开页面：只在此时触发一次扫描（设备上 nmcli --rescan yes，约 3s）。
 fn open(w: &Weak<App>, demo: bool) {
     let Some(ui) = w.upgrade() else { return };
@@ -137,8 +158,11 @@ fn open(w: &Weak<App>, demo: bool) {
     g.set_visible(true);
     g.set_pass_view(false);
     g.set_error("".into());
-    g.set_kb_layer(0);
-    g.set_kb_shift(false);
+    g.set_managing(false);
+    g.set_forget_confirm(false);
+    g.set_manage_note("".into());
+    g.set_current_bssid("".into());
+    g.set_current_ip("".into());
     apply_password(&ui, "");
 
     if demo {
@@ -154,8 +178,10 @@ fn open(w: &Weak<App>, demo: bool) {
     g.set_scanning(true);
     g.set_status("正在扫描…".into());
     // 当前连接（/api/network/wifi 只是读 iw/nmcli 状态，不触发射频扫描）
-    let w2 = w.clone();
-    std::thread::Builder::new().name("wifi-status".into()).spawn(move || refresh_current(&w2)).ok();
+    {
+        let w2 = w.clone();
+        std::thread::Builder::new().name("wifi-status".into()).spawn(move || refresh_current(&w2)).ok();
+    }
     start_scan(w);
 }
 
@@ -164,20 +190,23 @@ fn close(w: &Weak<App>) {
     SCAN_GEN.fetch_add(1, Ordering::SeqCst);
     let Some(ui) = w.upgrade() else { return };
     let g = ui.global::<Wifi>();
-    if g.get_connecting() {
+    if g.get_connecting() || g.get_managing() {
         return;
     }
     g.set_visible(false);
     g.set_pass_view(false);
     g.set_scanning(false);
+    g.set_forget_confirm(false);
     g.set_error("".into());
+    g.set_manage_note("".into());
+    crate::keyboard::cancel(&ui);
     apply_password(&ui, "");
 }
 
 fn rescan(w: &Weak<App>, demo: bool) {
     let Some(ui) = w.upgrade() else { return };
     let g = ui.global::<Wifi>();
-    if g.get_scanning() || g.get_connecting() {
+    if g.get_scanning() || g.get_connecting() || g.get_managing() {
         return;
     }
     g.set_error("".into());
@@ -205,9 +234,9 @@ fn start_scan(w: &Weak<App>) {
                 Ok(v) => {
                     let rows = parse_rows(&v);
                     let n = rows.len();
-                    w.upgrade_in_event_loop(move |ui| {
+                    w.ui_in_event_loop(move |ui| {
                         let g = ui.global::<Wifi>();
-                        g.set_aps(ModelRc::new(VecModel::from(rows)));
+                        g.set_aps(sync_model(g.get_aps(), rows));
                         g.set_scanning(false);
                         g.set_status(format!("找到 {n} 个网络").into());
                         g.set_error("".into());
@@ -216,10 +245,10 @@ fn start_scan(w: &Weak<App>) {
                 }
                 Err(e) => {
                     tracing_or_log(&format!("WiFi 扫描失败：{e}"));
-                    w.upgrade_in_event_loop(move |ui| {
+                    w.ui_in_event_loop(move |ui| {
                         let g = ui.global::<Wifi>();
                         g.set_scanning(false);
-                        g.set_error(e.into());
+                        g.set_error(e.to_string().into());
                     })
                     .ok();
                 }
@@ -266,14 +295,197 @@ fn refresh_current(w: &Weak<App>) {
     let channel = int_of(&v, "channel");
     let bitrate = str_of(&v, "bitrate");
     let detail = if connected { format!("{band} · 信道{channel} · {bitrate}") } else { String::new() };
+    let bssid = if connected { str_of(&v, "bssid") } else { String::new() };
     apply_wifi(w, &v);
-    w.upgrade_in_event_loop(move |ui| {
+    w.ui_in_event_loop(move |ui| {
         let g = ui.global::<Wifi>();
         g.set_current_connected(connected);
         g.set_current_ssid(ssid.into());
         g.set_current_detail(detail.into());
+        g.set_current_bssid(bssid.into());
+        // IP 由主轮询回填到 Sys.ip，这里同步一份到 WiFi 页（关闭页面时清空）
+        g.set_current_ip(if connected { ui.global::<Sys>().get_ip() } else { SharedString::new() });
     })
     .ok();
+}
+
+/// 把列表行的 in-use 标记重置为仅指定 SSID（None = 全部未连接）。
+fn mark_in_use(w: &Weak<App>, ssid: Option<String>) {
+    w.ui_in_event_loop(move |ui| {
+        let g = ui.global::<Wifi>();
+        let current = g.get_aps();
+        let rows: Vec<WifiRow> = current
+            .iter()
+            .map(|mut row| {
+                row.in_use = ssid.as_deref().is_some_and(|s| row.ssid.as_str() == s);
+                row
+            })
+            .collect();
+        g.set_aps(sync_model(current, rows));
+    })
+    .ok();
+}
+
+/// 忘记网络成功后清理模型里的 saved / in-use 标记。
+fn mark_forgotten(w: &Weak<App>, ssid: String) {
+    w.ui_in_event_loop(move |ui| {
+        let g = ui.global::<Wifi>();
+        let current = g.get_aps();
+        let rows: Vec<WifiRow> = current
+            .iter()
+            .map(|mut row| {
+                if row.ssid.as_str() == ssid.as_str() {
+                    row.saved = false;
+                    row.in_use = false;
+                }
+                row
+            })
+            .collect();
+        g.set_aps(sync_model(current, rows));
+    })
+    .ok();
+}
+
+/// 断开当前 WiFi 连接（POST /api/network/wifi/disconnect）。
+fn disconnect(w: &Weak<App>, demo: bool) {
+    let Some(ui) = w.upgrade() else { return };
+    let g = ui.global::<Wifi>();
+    if g.get_connecting() || g.get_managing() || g.get_scanning() || !g.get_current_connected() {
+        return;
+    }
+    g.set_managing(true);
+    g.set_error("".into());
+    g.set_status("正在断开 WiFi…".into());
+    tracing_or_log("WiFi 管理 → 断开当前连接");
+
+    if demo {
+        let w = w.clone();
+        spawn_named("wifi-disconnect", move || {
+            std::thread::sleep(Duration::from_millis(350));
+            w.ui_in_event_loop(move |ui| {
+                let g = ui.global::<Wifi>();
+                g.set_managing(false);
+                g.set_current_connected(false);
+                g.set_current_ssid("".into());
+                g.set_current_detail("".into());
+                g.set_current_bssid("".into());
+                g.set_current_ip("".into());
+                g.set_status("已断开当前网络（演示）".into());
+            })
+            .ok();
+            mark_in_use(&w, None);
+        });
+        return;
+    }
+
+    let w2 = w.clone();
+    std::thread::Builder::new()
+        .name("wifi-disconnect".into())
+        .spawn(move || {
+            let res = post_json(
+                &format!("{BASE}/network/wifi/disconnect"),
+                &serde_json::json!({}),
+                Duration::from_secs(20),
+            );
+            let _ = w2.ui_in_event_loop(move |ui| {
+                let g = ui.global::<Wifi>();
+                g.set_managing(false);
+                match res {
+                    Ok(v) => {
+                        let msg = str_of(&v, "message");
+                        let msg = if msg.is_empty() { "已断开 WiFi".to_string() } else { msg };
+                        tracing_or_log(&format!("WiFi 断开成功：{msg}"));
+                        g.set_status(msg.into());
+                    }
+                    Err(e) => {
+                        tracing_or_log(&format!("WiFi 断开失败：{e}"));
+                        g.set_error(e.to_string().into());
+                    }
+                }
+            });
+            refresh_current(&w2);
+            mark_in_use(&w2, None);
+        })
+        .ok();
+}
+
+fn ask_forget(w: &Weak<App>) {
+    let Some(ui) = w.upgrade() else { return };
+    let g = ui.global::<Wifi>();
+    if g.get_connecting() || g.get_managing() || g.get_scanning() || !g.get_current_connected() {
+        return;
+    }
+    g.set_error("".into());
+    g.set_forget_confirm(true);
+}
+
+/// 忘记当前 SSID 的已保存配置（POST /api/network/wifi/forget）。
+fn confirm_forget(w: &Weak<App>, demo: bool) {
+    let Some(ui) = w.upgrade() else { return };
+    let g = ui.global::<Wifi>();
+    let ssid = g.get_current_ssid().to_string();
+    g.set_forget_confirm(false);
+    if ssid.is_empty() || g.get_connecting() || g.get_managing() {
+        return;
+    }
+    g.set_managing(true);
+    g.set_error("".into());
+    g.set_status(format!("正在忘记 {ssid}…").into());
+    tracing_or_log(&format!("WiFi 管理 → 忘记网络 {ssid}"));
+
+    if demo {
+        let w = w.clone();
+        let ssid2 = ssid.clone();
+        spawn_named("wifi-forget", move || {
+            std::thread::sleep(Duration::from_millis(350));
+            w.ui_in_event_loop(move |ui| {
+                let g = ui.global::<Wifi>();
+                g.set_managing(false);
+                g.set_current_connected(false);
+                g.set_current_ssid("".into());
+                g.set_current_detail("".into());
+                g.set_current_bssid("".into());
+                g.set_current_ip("".into());
+                g.set_status(format!("已忘记 {ssid}（演示）").into());
+            })
+            .ok();
+            mark_in_use(&w, None);
+            mark_forgotten(&w, ssid2);
+        });
+        return;
+    }
+
+    let w2 = w.clone();
+    std::thread::Builder::new()
+        .name("wifi-forget".into())
+        .spawn(move || {
+            let res = post_json(
+                &format!("{BASE}/network/wifi/forget"),
+                &serde_json::json!({ "ssid": &ssid }),
+                Duration::from_secs(20),
+            );
+            let ssid_ui = ssid.clone();
+            let _ = w2.ui_in_event_loop(move |ui| {
+                let g = ui.global::<Wifi>();
+                g.set_managing(false);
+                match res {
+                    Ok(v) => {
+                        let msg = str_of(&v, "message");
+                        let msg = if msg.is_empty() { format!("已忘记 {ssid_ui}") } else { msg };
+                        tracing_or_log(&format!("WiFi 忘记成功：{msg}"));
+                        g.set_status(msg.into());
+                    }
+                    Err(e) => {
+                        tracing_or_log(&format!("WiFi 忘记失败：{e}"));
+                        g.set_error(e.to_string().into());
+                    }
+                }
+            });
+            refresh_current(&w2);
+            mark_in_use(&w2, None);
+            mark_forgotten(&w2, ssid);
+        })
+        .ok();
 }
 
 /// 点选一个网络：已连接仅提示；开放网络直接连；加密网络切到密码视图。
@@ -298,9 +510,8 @@ fn pick(w: &Weak<App>, ssid: SharedString, security: SharedString, saved: bool, 
     g.set_sel_security(security);
     g.set_sel_saved(saved);
     g.set_pass_show(false);
-    g.set_kb_layer(0);
-    g.set_kb_shift(false);
     apply_password(&ui, "");
+    crate::keyboard::reset(&ui, crate::keyboard::Variant::Password);
 }
 
 fn submit(w: &Weak<App>, demo: bool) {
@@ -329,17 +540,19 @@ fn start_connect(w: &Weak<App>, ssid: String, password: String, demo: bool) {
     g.set_connecting(true);
     g.set_error("".into());
     g.set_status(format!("正在连接 {ssid}…").into());
+    crate::keyboard::cancel(&ui);
 
     if demo {
         let w = w.clone();
-        std::thread::spawn(move || {
+        spawn_named("wifi-connect", move || {
             std::thread::sleep(Duration::from_secs(1));
-            w.upgrade_in_event_loop(move |ui| {
+            w.ui_in_event_loop(move |ui| {
                 let g = ui.global::<Wifi>();
                 g.set_connecting(false);
                 g.set_pass_view(false);
                 g.set_status(format!("已连接 {ssid}（演示）").into());
-                apply_password(&ui, "");
+                crate::keyboard::cancel(ui);
+                apply_password(ui, "");
             })
             .ok();
         });
@@ -357,12 +570,13 @@ fn start_connect(w: &Weak<App>, ssid: String, password: String, demo: bool) {
                     let msg = if msg.is_empty() { format!("已连接到 {ssid}") } else { msg };
                     tracing_or_log(&format!("WiFi 连接成功：{msg}"));
                     let done = msg.clone();
-                    w.upgrade_in_event_loop(move |ui| {
+                    w.ui_in_event_loop(move |ui| {
                         let g = ui.global::<Wifi>();
                         g.set_connecting(false);
                         g.set_pass_view(false);
                         g.set_status(done.into());
-                        apply_password(&ui, "");
+                        crate::keyboard::cancel(ui);
+                        apply_password(ui, "");
                     })
                     .ok();
                     // 同步底栏状态 + 列表里的「已连接」标记（不再触发一次射频扫描）
@@ -371,10 +585,10 @@ fn start_connect(w: &Weak<App>, ssid: String, password: String, demo: bool) {
                 }
                 Err(e) => {
                     tracing_or_log(&format!("WiFi 连接失败：{e}"));
-                    w.upgrade_in_event_loop(move |ui| {
+                    w.ui_in_event_loop(move |ui| {
                         let g = ui.global::<Wifi>();
                         g.set_connecting(false);
-                        g.set_error(e.into());
+                        g.set_error(e.to_string().into());
                     })
                     .ok();
                 }
@@ -386,35 +600,19 @@ fn start_connect(w: &Weak<App>, ssid: String, password: String, demo: bool) {
 /// 连接成功后只改模型里的 in-use 标记，避免为了刷新状态再扫一次。
 fn mark_connected(w: &Weak<App>, ssid: &str) {
     let ssid = ssid.to_string();
-    w.upgrade_in_event_loop(move |ui| {
+    w.ui_in_event_loop(move |ui| {
         let g = ui.global::<Wifi>();
-        let rows: Vec<WifiRow> = g
-            .get_aps()
+        let current = g.get_aps();
+        let rows: Vec<WifiRow> = current
             .iter()
             .map(|mut row| {
                 row.in_use = row.ssid.as_str() == ssid.as_str();
                 row
             })
             .collect();
-        g.set_aps(ModelRc::new(VecModel::from(rows)));
+        g.set_aps(sync_model(current, rows));
     })
     .ok();
-}
-
-/// 与主服务一致的 `{code,data}` 信封；错误直接把服务端文本带回 UI。
-fn post_json(url: &str, body: &Value, timeout: Duration) -> Result<Value, String> {
-    let resp = ureq::post(url)
-        .timeout(timeout)
-        .set("Content-Type", "application/json")
-        .send_string(&body.to_string())
-        .map_err(|e| format!("请求 {url} 失败: {e}"))?;
-    let text = resp.into_string().map_err(|e| format!("读取 {url} 失败: {e}"))?;
-    let v: Value = serde_json::from_str(&text).map_err(|e| format!("解析 {url} 失败: {e}"))?;
-    if v.get("code").and_then(|c| c.as_i64()).unwrap_or(-1) != 0 {
-        let msg = v.get("error").and_then(|e| e.as_str()).unwrap_or("未知错误");
-        return Err(msg.to_string());
-    }
-    Ok(v.get("data").cloned().unwrap_or(Value::Null))
 }
 
 fn demo_rows() -> ModelRc<WifiRow> {

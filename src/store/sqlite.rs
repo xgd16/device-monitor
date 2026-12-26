@@ -47,7 +47,7 @@ impl Database {
     /// 存储一次系统指标快照（序列化为 JSON）。
     pub fn store_metrics(&self, data: &impl serde::Serialize) -> Result<(), rusqlite::Error> {
         let json = serde_json::to_string(data).unwrap_or_default();
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         conn.execute(
             "INSERT INTO metrics (timestamp, data) VALUES (?1, ?2)",
             params![chrono::Utc::now().timestamp(), json],
@@ -57,7 +57,7 @@ impl Database {
 
     /// 写入一条告警记录。
     pub fn store_alert(&self, level: &str, title: &str, message: &str) -> Result<(), rusqlite::Error> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         conn.execute(
             "INSERT INTO alerts (timestamp, level, title, message) VALUES (?1, ?2, ?3, ?4)",
             params![chrono::Utc::now().timestamp(), level, title, message],
@@ -67,7 +67,7 @@ impl Database {
 
     /// 查询最近 N 条告警，按 id 降序。
     pub fn get_alerts(&self, limit: usize) -> Result<Vec<Value>, rusqlite::Error> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let mut stmt =
             conn.prepare("SELECT id, timestamp, level, title, message FROM alerts ORDER BY id DESC LIMIT ?1")?;
 
@@ -92,7 +92,7 @@ impl Database {
     /// 返回 `(删除的 metrics 条数, 删除的 alerts 条数)`。
     pub fn cleanup_old_data(&self, days: i64) -> Result<(usize, usize), rusqlite::Error> {
         let cutoff = chrono::Utc::now().timestamp() - (days * 24 * 3600);
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
 
         let metrics_deleted = conn.execute("DELETE FROM metrics WHERE timestamp < ?1", params![cutoff])?;
 
@@ -107,7 +107,7 @@ impl Database {
 
     /// 获取数据库统计信息（记录数、时间范围等）。
     pub fn get_stats(&self, retention_days: i64) -> Result<Value, rusqlite::Error> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
 
         let metrics_count: i64 = conn.query_row("SELECT COUNT(*) FROM metrics", [], |row| row.get(0))?;
 
@@ -145,7 +145,7 @@ impl Database {
         let span = (to_ts - from_ts).max(1) as u64;
         let bucket = span.div_ceil(max_points as u64).max(1) as i64;
 
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let mut stmt = conn.prepare(
             "SELECT timestamp, data FROM metrics
              WHERE id IN (

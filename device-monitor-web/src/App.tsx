@@ -1,4 +1,4 @@
-import { useEffect, useState, useMemo, useRef } from 'react';
+import { useEffect, useState, useMemo } from 'react';
 import { Tabs, Spinner } from '@heroui/react';
 import { useDeviceStore } from './stores/useDeviceStore';
 import { useWebSocket } from './hooks/useWebSocket';
@@ -35,9 +35,10 @@ import { NfcPanel } from './components/NfcPanel';
 /** 手机端 6 个 tab 等分一行：覆盖 HeroUI 默认的 80px min-width 与 1rem 内边距 */
 const MOBILE_TAB = 'min-w-0! w-auto! flex-1! px-1! text-[11px]! sm:px-2! sm:text-xs!';
 
-export default function App() {
+export function App() {
   const data = useDeviceStore((s) => s.data);
   const history = useDeviceStore((s) => s.history);
+  const netSpeed = useDeviceStore((s) => s.netSpeed);
   const connected = useDeviceStore((s) => s.connected);
   useWebSocket();
 
@@ -51,9 +52,10 @@ export default function App() {
 
   // 终端首次进入后保持挂载：切到别的页面不销毁 PTY 会话，回来还能接着用
   const [terminalMounted, setTerminalMounted] = useState(page === 'terminal');
-  useEffect(() => {
-    if (page === 'terminal') setTerminalMounted(true);
-  }, [page]);
+  const changePage = (next: AppPage) => {
+    if (next === 'terminal') setTerminalMounted(true);
+    setPage(next);
+  };
 
   const [theme, setTheme] = useState<'dark' | 'light'>(() => {
     const saved = localStorage.getItem('dm-theme');
@@ -97,29 +99,6 @@ export default function App() {
   const [wifi, setWifi] = useState<WifiInfo | null>(null);
   const [bluetooth, setBluetooth] = useState<BluetoothInfo | null>(null);
   const [alerts, setAlerts] = useState<AlertItem[]>([]);
-
-  const prevNetRef = useRef<Record<string, { rx: number; tx: number; ts: number }>>({});
-  const netSpeed = useMemo(() => {
-    if (!data) return {};
-    const now = data.timestamp;
-    const speeds: Record<string, { rx: number; tx: number }> = {};
-    for (const iface of data.network) {
-      const prev = prevNetRef.current[iface.name];
-      if (prev && now > prev.ts) {
-        const dt = now - prev.ts;
-        speeds[iface.name] = {
-          rx: Math.max(0, (iface.rx_bytes - prev.rx) / dt),
-          tx: Math.max(0, (iface.tx_bytes - prev.tx) / dt),
-        };
-      } else {
-        speeds[iface.name] = { rx: 0, tx: 0 };
-      }
-    }
-    for (const iface of data.network) {
-      prevNetRef.current[iface.name] = { rx: iface.rx_bytes, tx: iface.tx_bytes, ts: now };
-    }
-    return speeds;
-  }, [data]);
 
   useEffect(() => {
     const load = () => {
@@ -167,7 +146,7 @@ export default function App() {
         theme={theme}
         page={page}
         onThemeChange={setTheme}
-        onPageChange={setPage}
+        onPageChange={changePage}
         refreshSecs={refreshSecs}
         onRefreshChange={changeRefresh}
       />

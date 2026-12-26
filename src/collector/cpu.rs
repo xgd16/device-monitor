@@ -41,7 +41,7 @@ pub fn collect() -> CpuInfo {
         }
     }
 
-    let mut state = STATE.lock().unwrap();
+    let mut state = STATE.lock().unwrap_or_else(|e| e.into_inner());
     let overall_usage = calc_usage(&mut state, overall.0, overall.1);
     if state.prev_core_idle.len() < core_samples.len() {
         state.prev_core_idle.resize(core_samples.len(), 0);

@@ -2,12 +2,12 @@
 name = "device-monitor-panel"
 version = "0.1.0"
 edition = "2024"
-description = "GPU 加速物理屏仪表（Slint + femtovg），消费本机 device-monitor API"
+description = "GPU 加速物理屏仪表（Slint + Skia Vulkan），消费本机 device-monitor API"
 # 本包有两个 bin（面板 + 过渡 splash）：`cargo run -p device-monitor-panel` 默认跑面板，
 # 与 cargo 的歧义提示一致；预览命令不用再手写 --bin。
 default-run = "device-monitor-panel"
 
-# 过渡 splash：横竖屏切换黑屏期占据 DRM 显示灰色画面（见 src/bin/splash.rs 头注释）
+# 过渡 splash：屏幕反转切换黑屏期占据 DRM 显示灰色画面（见 src/bin/splash.rs 头注释）
 [[bin]]
 name = "device-monitor-panel"
 path = "src/main.rs"
@@ -16,12 +16,21 @@ path = "src/main.rs"
 name = "device-monitor-panel-splash"
 path = "src/bin/splash.rs"
 
+[lib]
+name = "device_monitor_panel"
+path = "src/lib.rs"
+
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+thiserror = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 # 仅访问 127.0.0.1 的 HTTP API，无需 TLS
 ureq = { version = "2", default-features = false }
 tungstenite = "0.30.0"
+portable-pty = "0.8"
+libc = "0.2"
 chrono = "0.4"
 device-monitor-settings = { path = "../settings" }
 
@@ -33,7 +42,7 @@ slint = { version = "1.18.1", default-features = false, features = [
     "compat-1-18",
     "accessibility",
     "backend-winit",
-    "renderer-femtovg",
+    "renderer-skia",
 ] }
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
@@ -43,10 +52,13 @@ slint = { version = "1.18.1", default-features = false, features = [
     "accessibility",
     "backend-linuxkms",
     "backend-linuxkms-libinput",
-    "renderer-femtovg",
+    "renderer-skia-vulkan",
 ] }
 # splash 的 DRM master/dumb buffer/set_crtc（已随 linuxkms 后端进锁文件，无新下载）
 drm = "0.14"
+
+[lints]
+workspace = true
 
 [build-dependencies]
 slint-build = "1.18.1"

@@ -67,8 +67,8 @@ export function GpuMonitorCard() {
   const usagePct = isSuspended
     ? 0
     : gpu.max_freq_mhz > 0
-    ? Math.min((gpu.cur_freq_mhz / gpu.max_freq_mhz) * 100, 100)
-    : 0;
+      ? Math.min((gpu.cur_freq_mhz / gpu.max_freq_mhz) * 100, 100)
+      : 0;
 
   return (
     <Panel
@@ -82,7 +82,8 @@ export function GpuMonitorCard() {
           variant="secondary"
           className="font-mono text-[10px]"
         >
-          {isSuspended ? '休眠' : isCapped ? '已限频' : isIdleMin ? '空闲' : '运行中'} · {gpu.governor}
+          {isSuspended ? '休眠' : isCapped ? '已限频' : isIdleMin ? '空闲' : '运行中'} ·{' '}
+          {gpu.governor}
         </Chip>
       }
       bodyClassName="gap-3"
@@ -141,10 +142,12 @@ export function GpuMonitorCard() {
         <p className="mt-auto border-t border-default-100 pt-2 text-center font-mono text-[9px] opacity-35 xl:text-[10px]">
           GPU 已挂起，负载升高会自动唤醒
         </p>
-      ) : isIdleMin && (
-        <p className="mt-auto border-t border-default-100 pt-2 text-center font-mono text-[9px] opacity-35 xl:text-[10px]">
-          GPU 空闲时维持在最低档，负载升高会自动升频
-        </p>
+      ) : (
+        isIdleMin && (
+          <p className="mt-auto border-t border-default-100 pt-2 text-center font-mono text-[9px] opacity-35 xl:text-[10px]">
+            GPU 空闲时维持在最低档，负载升高会自动升频
+          </p>
+        )
       )}
     </Panel>
   );

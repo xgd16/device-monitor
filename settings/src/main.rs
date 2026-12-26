@@ -2,7 +2,7 @@
 //!
 //! 主要给启动器用（面板拉起前读取有效旋转），也可以手工查看/修改设置：
 //!   device-monitor-config effective-rotation
-//!   device-monitor-config get display.rotation
+//!   device-monitor-config get display.flip
 //!   device-monitor-config set power.suspend_on_screen_off 1
 //!   device-monitor-config list
 

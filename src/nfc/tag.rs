@@ -154,7 +154,10 @@ pub fn unhex(s: &str) -> Result<Vec<u8>, String> {
     if !cleaned.chars().all(|c| c.is_ascii_hexdigit()) {
         return Err("包含非十六进制字符".to_string());
     }
-    Ok((0..cleaned.len() / 2).map(|i| u8::from_str_radix(&cleaned[i * 2..i * 2 + 2], 16).unwrap()).collect())
+    (0..cleaned.len() / 2)
+        .map(|i| u8::from_str_radix(&cleaned[i * 2..i * 2 + 2], 16))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| format!("十六进制解析失败: {e}"))
 }
 
 fn ascii4(b: &[u8]) -> String {

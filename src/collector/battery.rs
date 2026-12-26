@@ -270,7 +270,7 @@ fn learn_effective_max_pct(capacity: u8, powered: bool, charge_done: bool) -> u8
             SessionOutcome::ReachedFull => {
                 let streak = settings().battery_low_streak();
                 if streak > 0 {
-                    println!("[battery] good charge cycle (peak={}%), cleared low streak", peak);
+                    tracing::info!("[battery] good charge cycle (peak={}%), cleared low streak", peak);
                 }
                 let _ = settings().set_battery_low_streak(0);
             }
@@ -279,22 +279,27 @@ fn learn_effective_max_pct(capacity: u8, powered: bool, charge_done: bool) -> u8
                 let _ = settings().set_battery_low_streak(streak);
                 if streak >= MIN_DEGRADE_STREAK {
                     // 连续 N 次「充电器走完却只到这么点」→ 真衰减
-                    println!(
+                    tracing::info!(
                         "[battery] degradation confirmed: charger finished at {}% {} times, lowering max {}% → {}%",
-                        peak, streak, max_pct, peak,
+                        peak,
+                        streak,
+                        max_pct,
+                        peak,
                     );
                     save_effective_max_pct(peak);
                 } else {
-                    println!(
+                    tracing::info!(
                         "[battery] low peak {}% with charger finished (streak {}/{})",
-                        peak, streak, MIN_DEGRADE_STREAK,
+                        peak,
+                        streak,
+                        MIN_DEGRADE_STREAK,
                     );
                 }
             }
             SessionOutcome::Inconclusive => {
                 // 用户中途拔掉的，不计入也不清零：它既不能证明衰减，
                 // 也不该顶掉之前累积的衰减证据
-                println!("[battery] session ended early at {}%, not counted", peak);
+                tracing::info!("[battery] session ended early at {}%, not counted", peak);
             }
         }
 
@@ -582,7 +587,11 @@ mod tests {
         let mut f = StatusFilter::default();
         assert_eq!(f.update("Charging", true, t0), "Charging");
         assert_eq!(f.update("Supplement", true, t0 + Duration::from_secs(1)), "Charging");
-        assert_eq!(f.update("Supplement", true, t0 + Duration::from_secs(6)), "Charging", "只过了 5 秒");
+        assert_eq!(
+            f.update("Supplement", true, t0 + Duration::from_secs(6)),
+            "Charging",
+            "只过了 5 秒"
+        );
         assert_eq!(f.update("Supplement", true, t0 + Duration::from_secs(7)), "Supplement");
         // 拔电立即切
         assert_eq!(f.update("Discharging", false, t0 + Duration::from_secs(8)), "Discharging");

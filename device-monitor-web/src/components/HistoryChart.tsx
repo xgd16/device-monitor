@@ -32,8 +32,8 @@ export function HistoryChart({
   height = 220,
 }: HistoryChartProps) {
   const theme = useChartTheme();
-  const colors = chartThemeColors(theme);
-  const palette = chartPalette(theme);
+  const colors = useMemo(() => chartThemeColors(theme), [theme]);
+  const palette = useMemo(() => chartPalette(theme), [theme]);
 
   const option = useMemo<EChartsOption>(() => {
     if (timestamps.length < 2 || series.every((s) => s.data.length < 2)) return {};
@@ -113,7 +113,7 @@ export function HistoryChart({
         ...(s.area ? { areaStyle: { color: areaGradient(s.color, 0.2) } } : {}),
       })),
     };
-  }, [timestamps, series, range, theme, colors, palette]);
+  }, [timestamps, series, range, colors, palette]);
 
   if (timestamps.length < 2) {
     return (
