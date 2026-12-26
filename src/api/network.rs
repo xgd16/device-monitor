@@ -4,8 +4,12 @@
 //! - `GET /api/network/wifi` — WiFi 连接详情
 //! - `GET /api/network/wifi/scan` — 主动扫描周边 WiFi（面板 WiFi 操作页按需调用）
 //! - `POST /api/network/wifi/connect` — 连接 WiFi（密码留空时优先用已保存配置）
-//! - `GET /api/network/bluetooth` — 蓝牙适配器信息
+//! - `POST /api/network/wifi/disconnect` — 断开当前 WiFi
+//! - `POST /api/network/wifi/forget` — 忘记（删除）已保存 WiFi 配置（`{ "ssid": "..." }`）
+//! - `GET /api/network/bluetooth` — 蓝牙适配器信息与已知设备
 //! - `POST /api/network/bluetooth` — 蓝牙开关（`{ "enabled": true|false }`）
+//! - `GET /api/network/bluetooth/scan` — 扫描附近蓝牙设备（约 8 秒）
+//! - `POST /api/network/bluetooth/pair|connect|disconnect|remove` — 设备配对/连接/断开/忘记
 //! - `GET /api/network/gps` — GPS 开关与定位状态（perseus-gps + gpsd TPV）
 //! - `POST /api/network/gps` — GPS 开关（`{ "enabled": true|false }`）
 
@@ -108,5 +112,88 @@ pub async fn gps_power(Json(p): Json<GpsPowerParams>) -> Json<Value> {
         Ok(Ok(())) => success(serde_json::json!({ "enabled": enabled })),
         Ok(Err(e)) => error(&e),
         Err(e) => error(&format!("GPS 切换任务异常: {e}")),
+    }
+}
+
+/// `POST /api/network/wifi/disconnect` — 断开当前 wlan0 连接。
+pub async fn wifi_disconnect() -> Json<Value> {
+    match tokio::task::spawn_blocking(collector::network::disconnect_wifi).await {
+        Ok(Ok(msg)) => success(serde_json::json!({ "message": msg })),
+        Ok(Err(e)) => error(&e),
+        Err(e) => error(&format!("断开任务异常: {e}")),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct WifiForgetParams {
+    pub ssid: String,
+}
+
+/// `POST /api/network/wifi/forget` — 删除该 SSID 的所有 NetworkManager 配置。
+pub async fn wifi_forget(Json(p): Json<WifiForgetParams>) -> Json<Value> {
+    let ssid = p.ssid;
+    let call = ssid.clone();
+    match tokio::task::spawn_blocking(move || collector::network::forget_wifi(&call)).await {
+        Ok(Ok(msg)) => success(serde_json::json!({ "message": msg, "ssid": ssid })),
+        Ok(Err(e)) => error(&e),
+        Err(e) => error(&format!("忘记网络任务异常: {e}")),
+    }
+}
+
+/// `GET /api/network/bluetooth/scan` — 扫描约 8 秒并返回最新设备列表。
+pub async fn bluetooth_scan() -> Json<Value> {
+    match tokio::task::spawn_blocking(collector::network::scan_bluetooth).await {
+        Ok(Ok(info)) => success(info),
+        Ok(Err(e)) => error(&e),
+        Err(e) => error(&format!("蓝牙扫描任务异常: {e}")),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct BluetoothAddressParams {
+    pub address: String,
+}
+
+/// `POST /api/network/bluetooth/pair` — 配对并 trust。
+pub async fn bluetooth_pair(Json(p): Json<BluetoothAddressParams>) -> Json<Value> {
+    let addr = p.address;
+    let call = addr.clone();
+    match tokio::task::spawn_blocking(move || collector::network::pair_bluetooth(&call)).await {
+        Ok(Ok(msg)) => success(serde_json::json!({ "message": msg, "address": addr })),
+        Ok(Err(e)) => error(&e),
+        Err(e) => error(&format!("蓝牙配对任务异常: {e}")),
+    }
+}
+
+/// `POST /api/network/bluetooth/connect` — 连接设备。
+pub async fn bluetooth_connect(Json(p): Json<BluetoothAddressParams>) -> Json<Value> {
+    let addr = p.address;
+    let call = addr.clone();
+    match tokio::task::spawn_blocking(move || collector::network::connect_bluetooth(&call)).await {
+        Ok(Ok(msg)) => success(serde_json::json!({ "message": msg, "address": addr })),
+        Ok(Err(e)) => error(&e),
+        Err(e) => error(&format!("蓝牙连接任务异常: {e}")),
+    }
+}
+
+/// `POST /api/network/bluetooth/disconnect` — 断开设备。
+pub async fn bluetooth_disconnect(Json(p): Json<BluetoothAddressParams>) -> Json<Value> {
+    let addr = p.address;
+    let call = addr.clone();
+    match tokio::task::spawn_blocking(move || collector::network::disconnect_bluetooth(&call)).await {
+        Ok(Ok(msg)) => success(serde_json::json!({ "message": msg, "address": addr })),
+        Ok(Err(e)) => error(&e),
+        Err(e) => error(&format!("蓝牙断开任务异常: {e}")),
+    }
+}
+
+/// `POST /api/network/bluetooth/remove` — 忘记设备。
+pub async fn bluetooth_remove(Json(p): Json<BluetoothAddressParams>) -> Json<Value> {
+    let addr = p.address;
+    let call = addr.clone();
+    match tokio::task::spawn_blocking(move || collector::network::remove_bluetooth(&call)).await {
+        Ok(Ok(msg)) => success(serde_json::json!({ "message": msg, "address": addr })),
+        Ok(Err(e)) => error(&e),
+        Err(e) => error(&format!("蓝牙忘记任务异常: {e}")),
     }
 }

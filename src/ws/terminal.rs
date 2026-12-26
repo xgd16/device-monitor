@@ -44,7 +44,7 @@ struct SessionGuard {
 
 impl Drop for SessionGuard {
     fn drop(&mut self) {
-        let mut counts = SESSION_COUNTS.lock().unwrap();
+        let mut counts = SESSION_COUNTS.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(n) = counts.get_mut(&self.ip) {
             *n = n.saturating_sub(1);
             if *n == 0 {
@@ -55,7 +55,7 @@ impl Drop for SessionGuard {
 }
 
 fn try_acquire_session(ip: &str) -> Result<SessionGuard, Box<Response>> {
-    let mut counts = SESSION_COUNTS.lock().unwrap();
+    let mut counts = SESSION_COUNTS.lock().unwrap_or_else(|e| e.into_inner());
     let n = counts.entry(ip.to_string()).or_insert(0);
     if *n >= MAX_SESSIONS_PER_IP {
         return Err(Box::new(

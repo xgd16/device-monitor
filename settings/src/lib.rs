@@ -71,42 +71,122 @@ const LEGACY_FILES: &[(&str, &str)] = &[
 /// rotation.txt / panel-orientation.txt 属于已移除的横屏模式，也一并清理。
 const LEGACY_DELETE_ONLY: &[&str] = &["theme.txt", "rotation.txt", "panel-orientation.txt"];
 
+// ── 错误类型 ─────────────────────────────────────────────────────────
+
+/// settings 存储层错误。
+#[derive(Debug, thiserror::Error)]
+pub enum SettingsError {
+    /// 打开数据库文件失败。
+    #[error("打开设置库 {path} 失败: {source}")]
+    Open {
+        /// 数据库路径。
+        path: String,
+        /// 底层 SQLite 错误。
+        #[source]
+        source: rusqlite::Error,
+    },
+    /// 打开内存数据库失败。
+    #[error("打开内存设置库失败: {source}")]
+    OpenInMemory {
+        /// 底层 SQLite 错误。
+        #[source]
+        source: rusqlite::Error,
+    },
+    /// 初始化表结构失败。
+    #[error("初始化 settings 表失败: {source}")]
+    Schema {
+        /// 底层 SQLite 错误。
+        #[source]
+        source: rusqlite::Error,
+    },
+    /// 互斥锁中毒。
+    #[error("设置库锁已中毒")]
+    LockPoisoned,
+    /// 写入设置失败。
+    #[error("写入设置 {key} 失败: {source}")]
+    Write {
+        /// 设置键。
+        key: String,
+        /// 底层 SQLite 错误。
+        #[source]
+        source: rusqlite::Error,
+    },
+    /// 迁移写入失败。
+    #[error("迁移设置 {key} 失败: {source}")]
+    Migrate {
+        /// 设置键。
+        key: String,
+        /// 底层 SQLite 错误。
+        #[source]
+        source: rusqlite::Error,
+    },
+    /// 删除设置失败。
+    #[error("删除设置 {key} 失败: {source}")]
+    Remove {
+        /// 设置键。
+        key: String,
+        /// 底层 SQLite 错误。
+        #[source]
+        source: rusqlite::Error,
+    },
+    /// 查询设置失败。
+    #[error("查询设置失败: {source}")]
+    Query {
+        /// 底层 SQLite 错误。
+        #[source]
+        source: rusqlite::Error,
+    },
+    /// 刷新间隔不在允许档位内。
+    #[error("刷新间隔仅支持 {supported:?} 秒")]
+    InvalidRefresh {
+        /// 允许的刷新间隔列表。
+        supported: &'static [u64],
+    },
+    /// 设置库不可用（内存兜底库也创建失败）。
+    #[error("设置库不可用")]
+    Unavailable,
+}
+
+/// settings 存储层结果别名。
+pub type SettingsResult<T> = Result<T, SettingsError>;
+
 // ── 存储 ─────────────────────────────────────────────────────────────
 
 /// 线程安全的 settings 访问器（内部 Mutex 保护 SQLite 连接）。
 pub struct Settings {
-    conn: Mutex<Connection>,
+    conn: Mutex<Option<Connection>>,
 }
 
 impl Settings {
     /// 打开（不存在则创建）设置库，并完成旧文本文件迁移。
-    pub fn open(path: &str) -> Result<Self, String> {
-        let conn = Connection::open(path).map_err(|e| format!("打开设置库 {path} 失败: {e}"))?;
+    pub fn open(path: &str) -> SettingsResult<Self> {
+        let conn = Connection::open(path).map_err(|source| SettingsError::Open { path: path.into(), source })?;
         init_schema(&conn)?;
-        let store = Self { conn: Mutex::new(conn) };
+        let store = Self { conn: Mutex::new(Some(conn)) };
         store.migrate_legacy(Path::new("."));
         Ok(store)
     }
 
     /// 按 `DEVICE_MONITOR_DB`（缺省 device_monitor.db）打开。
-    pub fn open_default() -> Result<Self, String> {
+    pub fn open_default() -> SettingsResult<Self> {
         Self::open(&db_path())
     }
 
     /// 内存库：测试或数据库不可用时的降级（不持久化）。
-    pub fn open_in_memory() -> Result<Self, String> {
-        let conn = Connection::open_in_memory().map_err(|e| format!("打开内存设置库失败: {e}"))?;
+    pub fn open_in_memory() -> SettingsResult<Self> {
+        let conn = Connection::open_in_memory().map_err(|source| SettingsError::OpenInMemory { source })?;
         init_schema(&conn)?;
-        Ok(Self { conn: Mutex::new(conn) })
+        Ok(Self { conn: Mutex::new(Some(conn)) })
     }
 
-    fn lock(&self) -> Result<std::sync::MutexGuard<'_, Connection>, String> {
-        self.conn.lock().map_err(|_| "设置库锁已中毒".to_string())
+    fn lock(&self) -> SettingsResult<std::sync::MutexGuard<'_, Option<Connection>>> {
+        self.conn.lock().map_err(|_| SettingsError::LockPoisoned)
     }
 
     /// 读取原始字符串；不存在返回 None。
     pub fn get(&self, key: &str) -> Option<String> {
-        let conn = self.lock().ok()?;
+        let guard = self.lock().ok()?;
+        let conn = guard.as_ref()?;
         conn.query_row("SELECT value FROM settings WHERE key = ?1", [key], |row| {
             row.get::<_, String>(0)
         })
@@ -116,47 +196,52 @@ impl Settings {
     }
 
     /// 写入/覆盖一个值。
-    pub fn set(&self, key: &str, value: &str) -> Result<(), String> {
-        let conn = self.lock()?;
+    pub fn set(&self, key: &str, value: &str) -> SettingsResult<()> {
+        let guard = self.lock()?;
+        let conn = guard.as_ref().ok_or(SettingsError::Unavailable)?;
         conn.execute(
             "INSERT INTO settings (key, value, updated_at) VALUES (?1, ?2, strftime('%s','now'))
              ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
             params![key, value],
         )
         .map(|_| ())
-        .map_err(|e| format!("写入设置 {key} 失败: {e}"))
+        .map_err(|source| SettingsError::Write { key: key.into(), source })
     }
 
     /// 仅在 key 不存在时写入；返回是否真正插入。
-    fn insert_if_absent(&self, key: &str, value: &str) -> Result<bool, String> {
-        let conn = self.lock()?;
+    fn insert_if_absent(&self, key: &str, value: &str) -> SettingsResult<bool> {
+        let guard = self.lock()?;
+        let conn = guard.as_ref().ok_or(SettingsError::Unavailable)?;
         let changed = conn
             .execute(
                 "INSERT OR IGNORE INTO settings (key, value, updated_at)
                  VALUES (?1, ?2, strftime('%s','now'))",
                 params![key, value],
             )
-            .map_err(|e| format!("迁移设置 {key} 失败: {e}"))?;
+            .map_err(|source| SettingsError::Migrate { key: key.into(), source })?;
         Ok(changed > 0)
     }
 
     /// 删除一个 key。
-    pub fn remove(&self, key: &str) -> Result<(), String> {
-        let conn = self.lock()?;
+    pub fn remove(&self, key: &str) -> SettingsResult<()> {
+        let guard = self.lock()?;
+        let conn = guard.as_ref().ok_or(SettingsError::Unavailable)?;
         conn.execute("DELETE FROM settings WHERE key = ?1", [key])
             .map(|_| ())
-            .map_err(|e| format!("删除设置 {key} 失败: {e}"))
+            .map_err(|source| SettingsError::Remove { key: key.into(), source })
     }
 
     /// 列出全部键值（调试 / `device-monitor-config list`）。
-    pub fn all(&self) -> Result<Vec<(String, String)>, String> {
-        let conn = self.lock()?;
-        let mut stmt =
-            conn.prepare("SELECT key, value FROM settings ORDER BY key").map_err(|e| format!("查询设置失败: {e}"))?;
+    pub fn all(&self) -> SettingsResult<Vec<(String, String)>> {
+        let guard = self.lock()?;
+        let conn = guard.as_ref().ok_or(SettingsError::Unavailable)?;
+        let mut stmt = conn
+            .prepare("SELECT key, value FROM settings ORDER BY key")
+            .map_err(|source| SettingsError::Query { source })?;
         let rows = stmt
             .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))
-            .map_err(|e| format!("查询设置失败: {e}"))?;
-        rows.collect::<Result<Vec<_>, _>>().map_err(|e| format!("读取设置失败: {e}"))
+            .map_err(|source| SettingsError::Query { source })?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(|source| SettingsError::Query { source })
     }
 
     /// 把 `dir` 下的旧单行文本文件导入数据库并删除。
@@ -212,7 +297,7 @@ impl Settings {
         }
     }
 
-    pub fn set_bool(&self, key: &str, value: bool) -> Result<(), String> {
+    pub fn set_bool(&self, key: &str, value: bool) -> SettingsResult<()> {
         self.set(key, if value { "1" } else { "0" })
     }
 
@@ -222,9 +307,9 @@ impl Settings {
         self.get_u64(KEY_REFRESH_SECS).filter(|v| REFRESH_CHOICES.contains(v)).unwrap_or(DEFAULT_REFRESH_SECS)
     }
 
-    pub fn set_refresh_secs(&self, secs: u64) -> Result<(), String> {
+    pub fn set_refresh_secs(&self, secs: u64) -> SettingsResult<()> {
         if !REFRESH_CHOICES.contains(&secs) {
-            return Err(format!("刷新间隔仅支持 {REFRESH_CHOICES:?} 秒"));
+            return Err(SettingsError::InvalidRefresh { supported: REFRESH_CHOICES });
         }
         self.set(KEY_REFRESH_SECS, &secs.to_string())
     }
@@ -236,7 +321,7 @@ impl Settings {
         self.get_bool(KEY_FLIP).unwrap_or(false)
     }
 
-    pub fn set_flip(&self, flip: bool) -> Result<(), String> {
+    pub fn set_flip(&self, flip: bool) -> SettingsResult<()> {
         self.set_bool(KEY_FLIP, flip)
     }
 
@@ -252,7 +337,7 @@ impl Settings {
         self.get(KEY_THEME).map(|s| s.trim() != "light").unwrap_or(true)
     }
 
-    pub fn set_theme_dark(&self, dark: bool) -> Result<(), String> {
+    pub fn set_theme_dark(&self, dark: bool) -> SettingsResult<()> {
         self.set(KEY_THEME, if dark { "dark" } else { "light" })
     }
 
@@ -261,7 +346,7 @@ impl Settings {
         self.get_u32(KEY_BRIGHTNESS).map(|v| v.clamp(MIN_BRIGHTNESS, 100))
     }
 
-    pub fn set_brightness(&self, percent: u32) -> Result<(), String> {
+    pub fn set_brightness(&self, percent: u32) -> SettingsResult<()> {
         self.set(KEY_BRIGHTNESS, &percent.clamp(MIN_BRIGHTNESS, 100).to_string())
     }
 
@@ -276,7 +361,7 @@ impl Settings {
         self.get_bool(KEY_GPS_ENABLED)
     }
 
-    pub fn set_gps_enabled(&self, enabled: bool) -> Result<(), String> {
+    pub fn set_gps_enabled(&self, enabled: bool) -> SettingsResult<()> {
         self.set_bool(KEY_GPS_ENABLED, enabled)
     }
 
@@ -284,7 +369,7 @@ impl Settings {
         self.get_bool(KEY_BLUETOOTH_ENABLED)
     }
 
-    pub fn set_bluetooth_enabled(&self, enabled: bool) -> Result<(), String> {
+    pub fn set_bluetooth_enabled(&self, enabled: bool) -> SettingsResult<()> {
         self.set_bool(KEY_BLUETOOTH_ENABLED, enabled)
     }
 
@@ -295,7 +380,7 @@ impl Settings {
         self.get_u8(KEY_BATTERY_EFFECTIVE_MAX_PCT).unwrap_or(0)
     }
 
-    pub fn set_battery_effective_max_pct(&self, value: u8) -> Result<(), String> {
+    pub fn set_battery_effective_max_pct(&self, value: u8) -> SettingsResult<()> {
         self.set(KEY_BATTERY_EFFECTIVE_MAX_PCT, &value.to_string())
     }
 
@@ -303,7 +388,7 @@ impl Settings {
         self.get_u8(KEY_BATTERY_SESSION_PEAK_PCT).unwrap_or(0)
     }
 
-    pub fn set_battery_session_peak_pct(&self, value: u8) -> Result<(), String> {
+    pub fn set_battery_session_peak_pct(&self, value: u8) -> SettingsResult<()> {
         self.set(KEY_BATTERY_SESSION_PEAK_PCT, &value.to_string())
     }
 
@@ -311,7 +396,7 @@ impl Settings {
         self.get_u8(KEY_BATTERY_LOW_STREAK).unwrap_or(0)
     }
 
-    pub fn set_battery_low_streak(&self, value: u8) -> Result<(), String> {
+    pub fn set_battery_low_streak(&self, value: u8) -> SettingsResult<()> {
         self.set(KEY_BATTERY_LOW_STREAK, &value.to_string())
     }
 
@@ -319,7 +404,7 @@ impl Settings {
         self.get_u8(KEY_BATTERY_SESSION_DONE).unwrap_or(0)
     }
 
-    pub fn set_battery_session_done(&self, value: u8) -> Result<(), String> {
+    pub fn set_battery_session_done(&self, value: u8) -> SettingsResult<()> {
         self.set(KEY_BATTERY_SESSION_DONE, &value.to_string())
     }
 
@@ -327,7 +412,7 @@ impl Settings {
         self.get_f64(KEY_BATTERY_CAPACITY_MAH).unwrap_or(0.0)
     }
 
-    pub fn set_battery_capacity_mah(&self, value: f64) -> Result<(), String> {
+    pub fn set_battery_capacity_mah(&self, value: f64) -> SettingsResult<()> {
         self.set(KEY_BATTERY_CAPACITY_MAH, &format!("{value:.1}"))
     }
 
@@ -336,12 +421,12 @@ impl Settings {
         self.get(KEY_BATTERY_DISCHARGE).unwrap_or_default()
     }
 
-    pub fn set_battery_discharge_raw(&self, value: &str) -> Result<(), String> {
+    pub fn set_battery_discharge_raw(&self, value: &str) -> SettingsResult<()> {
         self.set(KEY_BATTERY_DISCHARGE, value)
     }
 }
 
-fn init_schema(conn: &Connection) -> Result<(), String> {
+fn init_schema(conn: &Connection) -> SettingsResult<()> {
     conn.execute_batch(
         "PRAGMA busy_timeout = 3000;
          PRAGMA journal_mode = WAL;
@@ -353,7 +438,7 @@ fn init_schema(conn: &Connection) -> Result<(), String> {
              updated_at INTEGER NOT NULL DEFAULT (strftime('%s','now'))
          );",
     )
-    .map_err(|e| format!("初始化 settings 表失败: {e}"))
+    .map_err(|source| SettingsError::Schema { source })
 }
 
 /// 有效 KMS 旋转（与启动器 `sync_touch_matrix` 和面板启动逻辑同一套）：
@@ -368,7 +453,7 @@ static GLOBAL: OnceLock<Settings> = OnceLock::new();
 static FALLBACK: OnceLock<Settings> = OnceLock::new();
 
 /// 初始化进程级设置库（幂等）。服务端启动时应调用并处理错误。
-pub fn init(path: &str) -> Result<&'static Settings, String> {
+pub fn init(path: &str) -> SettingsResult<&'static Settings> {
     if let Some(store) = GLOBAL.get() {
         return Ok(store);
     }
@@ -389,7 +474,14 @@ pub fn global() -> &'static Settings {
     if let Some(store) = GLOBAL.get() {
         return store;
     }
-    FALLBACK.get_or_init(|| Settings::open_in_memory().unwrap_or_else(|e| panic!("无法创建内存设置库: {e}")))
+    FALLBACK.get_or_init(|| {
+        Settings::open_in_memory().unwrap_or_else(|e| {
+            // 极端情况下内存库也创建失败：返回不可用库，getter 用默认值、setter 报错，
+            // 不让 UI/采集进程因设置层故障直接崩溃。
+            tracing::error!("无法创建内存设置库，降级为只读默认值: {e}");
+            Settings { conn: Mutex::new(None) }
+        })
+    })
 }
 
 #[cfg(test)]

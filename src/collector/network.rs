@@ -5,7 +5,7 @@
 //! - 蓝牙：bluetoothctl（BlueZ）读取适配器开关与设备列表，不可用时退回 hciconfig/sysfs
 
 use super::{BluetoothDevice, BluetoothInfo, GpsInfo, NetworkInterface, WifiInfo, WifiNetwork};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 use std::sync::{LazyLock, Mutex};
@@ -397,6 +397,40 @@ pub fn connect_wifi(ssid: &str, password: &str) -> Result<String, String> {
     Ok(format!("已连接到 {ssid}"))
 }
 
+/// 断开当前 wlan0 的 WiFi 连接（`nmcli connection down id`）。
+pub fn disconnect_wifi() -> Result<String, String> {
+    let nmcli = nmcli_cmd();
+    let text = run_command(&nmcli, &["-t", "-f", "NAME,TYPE,DEVICE", "connection", "show", "--active"], 6)?;
+    let name = text
+        .lines()
+        .map(nmcli_split)
+        .find_map(|f| (f.len() >= 3 && f[1] == "802-11-wireless" && f[2] == "wlan0").then(|| f[0].clone()));
+    let Some(name) = name else {
+        return Err("当前未连接 WiFi".to_string());
+    };
+    run_command(&nmcli, &["connection", "down", "id", &name], 15)?;
+    Ok(format!("已断开 {name}"))
+}
+
+/// 忘记（删除）指定 SSID 的所有已保存配置；删除当前活动配置会同时断开连接。
+pub fn forget_wifi(ssid: &str) -> Result<String, String> {
+    let ssid = ssid.trim();
+    if ssid.is_empty() {
+        return Err("SSID 不能为空".to_string());
+    }
+    let profiles: Vec<String> =
+        saved_wifi_profiles().into_iter().filter(|(_, saved)| saved == ssid).map(|(name, _)| name).collect();
+    if profiles.is_empty() {
+        return Err(format!("没有找到 {ssid} 的已保存配置"));
+    }
+    let nmcli = nmcli_cmd();
+    for name in &profiles {
+        run_command(&nmcli, &["connection", "delete", "id", name], 10)
+            .map_err(|e| format!("删除配置 {name} 失败: {e}"))?;
+    }
+    Ok(format!("已忘记 {ssid}"))
+}
+
 /// 获取蓝牙适配器信息：优先 bluetoothctl（BlueZ 真实开关状态与设备列表），
 /// BlueZ 不可用时退回 hciconfig/sysfs。
 ///
@@ -407,36 +441,84 @@ pub fn get_bluetooth_info() -> BluetoothInfo {
     let mut info = read_bluetooth_info();
     if blocked {
         info.powered = false;
+        info.discovering = false;
+        info.devices.clear();
+    }
+    if !info.powered {
+        info.discovering = false;
         info.devices.clear();
     }
     info
+}
+
+/// 最近一次扫描/查询到的设备 RSSI（address → dBm）；由 scan/get info 更新。
+static BT_RSSI: LazyLock<Mutex<HashMap<String, i32>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn parse_bt_address_set(text: &str) -> HashSet<String> {
+    text.lines().filter_map(parse_bluetooth_device).map(|(addr, _)| addr.to_ascii_uppercase()).collect()
+}
+
+fn sort_bluetooth_devices(devices: &mut [BluetoothDevice]) {
+    devices.sort_by(|a, b| {
+        b.connected
+            .cmp(&a.connected)
+            .then(b.paired.cmp(&a.paired))
+            .then_with(|| {
+                let score = |d: &BluetoothDevice| if d.rssi == 0 { -999 } else { d.rssi };
+                score(b).cmp(&score(a))
+            })
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
 }
 
 fn read_bluetooth_info() -> BluetoothInfo {
     let show = bluetoothctl(&["show"]);
     if let Some(controller) = show.lines().find(|l| l.trim_start().starts_with("Controller ")) {
         let powered = extract_field(&show, "Powered").is_some_and(|v| v.eq_ignore_ascii_case("yes"));
-        let name = extract_field(&show, "Name").or_else(|| extract_field(&show, "Alias")).unwrap_or_default();
+        let discovering = extract_field(&show, "Discovering").is_some_and(|v| v.eq_ignore_ascii_case("yes"));
+        let name = extract_field(&show, "Name")
+            .filter(|s| !s.is_empty())
+            .or_else(|| extract_field(&show, "Alias"))
+            .unwrap_or_default();
         let address = controller.split_whitespace().nth(1).unwrap_or("").to_string();
 
+        let paired = parse_bt_address_set(&bluetoothctl(&["devices", "Paired"]));
+        let connected = parse_bt_address_set(&bluetoothctl(&["devices", "Connected"]));
+        let trusted = parse_bt_address_set(&bluetoothctl(&["devices", "Trusted"]));
+        let rssi_map = BT_RSSI.lock().unwrap_or_else(|e| e.into_inner()).clone();
+
         let mut devices: Vec<BluetoothDevice> = Vec::new();
-        for line in bluetoothctl(&["devices", "Paired"]).lines() {
+        // `devices` 列出已知/已配对/已连接/本次扫描发现的全部设备
+        for line in bluetoothctl(&["devices"]).lines() {
             if let Some((addr, dev_name)) = parse_bluetooth_device(line) {
-                devices.push(BluetoothDevice { address: addr, name: dev_name, paired: true, connected: false });
+                let key = addr.to_ascii_uppercase();
+                devices.push(BluetoothDevice {
+                    paired: paired.contains(&key),
+                    connected: connected.contains(&key),
+                    trusted: trusted.contains(&key),
+                    rssi: rssi_map.get(&key).copied().unwrap_or(0),
+                    address: key,
+                    name: dev_name,
+                });
             }
         }
-        for line in bluetoothctl(&["devices", "Connected"]).lines() {
-            if let Some((addr, dev_name)) = parse_bluetooth_device(line) {
-                match devices.iter_mut().find(|d| d.address == addr) {
-                    Some(d) => d.connected = true,
-                    None => {
-                        devices.push(BluetoothDevice { address: addr, name: dev_name, paired: false, connected: true })
-                    }
+        // 兜底：Paired/Connected 里有但 `devices` 输出遗漏的（极少见）
+        for set in [&paired, &connected] {
+            for addr in set {
+                if !devices.iter().any(|d| d.address == *addr) {
+                    devices.push(BluetoothDevice {
+                        paired: paired.contains(addr),
+                        connected: connected.contains(addr),
+                        trusted: trusted.contains(addr),
+                        rssi: rssi_map.get(addr).copied().unwrap_or(0),
+                        address: addr.clone(),
+                        name: String::new(),
+                    });
                 }
             }
         }
-
-        return BluetoothInfo { powered, address, name, devices };
+        sort_bluetooth_devices(&mut devices);
+        return BluetoothInfo { powered, discovering, address, name, devices };
     }
     get_bluetooth_info_fallback()
 }
@@ -456,7 +538,207 @@ fn get_bluetooth_info_fallback() -> BluetoothInfo {
         .or_else(|| fs::read_to_string("/sys/class/bluetooth/hci0/address").ok().map(|s| s.trim().to_string()))
         .unwrap_or_default();
 
-    BluetoothInfo { powered, address, name: String::new(), devices: Vec::new() }
+    BluetoothInfo { powered, discovering: false, address, name: String::new(), devices: Vec::new() }
+}
+
+/// 执行 bluetoothctl 并保留输出文本（即使退出码非零，BlueZ 的错误也在 stdout）。
+fn run_bt_raw(args: &[&str], timeout_secs: u64) -> Result<String, String> {
+    let bt = bluetoothctl_cmd();
+    let timeout = command_path(&["/usr/bin/timeout", "/bin/timeout", "timeout"]);
+    let out = if timeout.is_empty() {
+        std::process::Command::new(&bt).args(args).output()
+    } else {
+        std::process::Command::new(&timeout).arg(timeout_secs.to_string()).arg(&bt).args(args).output()
+    }
+    .map_err(|e| format!("执行 bluetoothctl 失败: {e}"))?;
+    let mut text = String::from_utf8_lossy(&out.stdout).to_string();
+    let err = String::from_utf8_lossy(&out.stderr);
+    if !err.trim().is_empty() {
+        if !text.is_empty() {
+            text.push('\n');
+        }
+        text.push_str(&err);
+    }
+    if !out.status.success() && text.trim().is_empty() {
+        return Err(format!("bluetoothctl 退出码 {:?}", out.status.code()));
+    }
+    Ok(text)
+}
+
+fn bt_error_line(text: &str, fallback: &str) -> String {
+    let mut last = String::new();
+    for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        let lower = line.to_ascii_lowercase();
+        if lower.contains("failed")
+            || lower.contains("error")
+            || lower.contains("no agent")
+            || lower.contains("not available")
+            || lower.contains("authentication")
+            || lower.contains("timed out")
+            || lower.contains("not ready")
+            || lower.contains("not found")
+        {
+            last = line.to_string();
+        }
+    }
+    if last.is_empty() { fallback.to_string() } else { last }
+}
+
+fn normalize_bt_address(address: &str) -> Result<String, String> {
+    let addr = address.trim().to_ascii_uppercase();
+    let bytes = addr.as_bytes();
+    let ok = bytes.len() == 17
+        && bytes.iter().enumerate().all(|(i, b)| if i % 3 == 2 { *b == b':' } else { b.is_ascii_hexdigit() });
+    if ok { Ok(addr) } else { Err(format!("蓝牙地址格式无效：{address}")) }
+}
+
+fn parse_rssi_value(s: &str) -> Option<i32> {
+    let t = s.trim();
+    if let Some(start) = t.rfind('(')
+        && let Some(end) = t[start..].find(')')
+        && let Ok(v) = t[start + 1..start + end].trim().parse::<i32>()
+    {
+        return Some(v);
+    }
+    t.split_whitespace().next()?.parse::<i32>().ok()
+}
+
+/// 从 `scan on` 输出里解析 `[CHG] Device XX:XX RSSI: -60`。
+fn parse_bt_scan_output(text: &str, cache: &mut HashMap<String, i32>) {
+    for line in text.lines() {
+        let Some(pos) = line.find("Device ") else { continue };
+        let rest = &line[pos + 7..];
+        let mut parts = rest.splitn(2, ' ');
+        let Some(addr) = parts.next() else { continue };
+        if addr.len() != 17 || !addr.contains(':') {
+            continue;
+        }
+        let tail = parts.next().unwrap_or("").trim();
+        if let Some(v) = tail.strip_prefix("RSSI:")
+            && let Some(rssi) = parse_rssi_value(v)
+        {
+            cache.insert(addr.to_ascii_uppercase(), rssi);
+        }
+    }
+}
+
+fn refresh_bt_rssi(cache: &mut HashMap<String, i32>) {
+    let known: Vec<String> = bluetoothctl(&["devices"])
+        .lines()
+        .filter_map(parse_bluetooth_device)
+        .map(|(addr, _)| addr.to_ascii_uppercase())
+        .collect();
+    for addr in known {
+        if cache.get(&addr).is_some_and(|v| *v != 0) {
+            continue;
+        }
+        if let Ok(text) = run_bt_raw(&["info", &addr], 3)
+            && let Some(line) = text.lines().find(|l| l.trim_start().starts_with("RSSI:"))
+            && let Some((_, rest)) = line.split_once("RSSI:")
+            && let Some(rssi) = parse_rssi_value(rest)
+        {
+            cache.insert(addr, rssi);
+        }
+    }
+}
+
+/// 扫描周边蓝牙设备约 8 秒，返回最新适配器信息与设备列表。
+pub fn scan_bluetooth() -> Result<BluetoothInfo, String> {
+    let info = get_bluetooth_info();
+    if !info.powered {
+        return Err("蓝牙已关闭，请先开启蓝牙".to_string());
+    }
+    let text = run_bt_raw(&["--timeout", "8", "scan", "on"], 15)?;
+    if text.contains("Failed to start discovery") || text.contains("No default controller") {
+        return Err(bt_error_line(&text, "无法启动蓝牙扫描"));
+    }
+    {
+        let mut cache = BT_RSSI.lock().unwrap_or_else(|e| e.into_inner());
+        parse_bt_scan_output(&text, &mut cache);
+        refresh_bt_rssi(&mut cache);
+    }
+    Ok(get_bluetooth_info())
+}
+
+/// 配对并 trust（Just Works / NoInputNoOutput agent）；连接由调用方另发 connect。
+pub fn pair_bluetooth(address: &str) -> Result<String, String> {
+    let address = normalize_bt_address(address)?;
+    let info = get_bluetooth_info();
+    if !info.powered {
+        return Err("蓝牙已关闭，请先开启蓝牙".to_string());
+    }
+    if !info.devices.iter().any(|d| d.address == address) {
+        return Err("未找到该设备，请先扫描附近设备".to_string());
+    }
+    let already_paired = info.devices.iter().any(|d| d.address == address && d.paired);
+    if !already_paired {
+        let text = run_bt_raw(&["--agent", "NoInputNoOutput", "--timeout", "25", "pair", &address], 30)?;
+        let info2 = get_bluetooth_info();
+        if !info2.devices.iter().any(|d| d.address == address && d.paired) {
+            return Err(bt_error_line(&text, "配对失败，请确认设备处于可配对状态"));
+        }
+    }
+    let _ = run_bt_raw(&["trust", &address], 8);
+    Ok("配对成功".to_string())
+}
+
+/// 连接已配对设备。
+pub fn connect_bluetooth(address: &str) -> Result<String, String> {
+    let address = normalize_bt_address(address)?;
+    let info = get_bluetooth_info();
+    if !info.powered {
+        return Err("蓝牙已关闭，请先开启蓝牙".to_string());
+    }
+    if info.devices.iter().any(|d| d.address == address && d.connected) {
+        return Ok("已连接".to_string());
+    }
+    let Some(dev) = info.devices.iter().find(|d| d.address == address) else {
+        return Err("未找到该设备，请先扫描附近设备".to_string());
+    };
+    if !dev.paired {
+        return Err("设备尚未配对，请先配对".to_string());
+    }
+    let text = run_bt_raw(&["--timeout", "20", "connect", &address], 25)?;
+    let info2 = get_bluetooth_info();
+    if info2.devices.iter().any(|d| d.address == address && d.connected) {
+        Ok("已连接".to_string())
+    } else {
+        Err(bt_error_line(&text, "连接失败，请确认设备已开启并在范围内"))
+    }
+}
+
+/// 断开当前连接的设备。
+pub fn disconnect_bluetooth(address: &str) -> Result<String, String> {
+    let address = normalize_bt_address(address)?;
+    let info = get_bluetooth_info();
+    if !info.devices.iter().any(|d| d.address == address && d.connected) {
+        return Ok("未连接".to_string());
+    }
+    let text = run_bt_raw(&["--timeout", "15", "disconnect", &address], 20)?;
+    let info2 = get_bluetooth_info();
+    if !info2.devices.iter().any(|d| d.address == address && d.connected) {
+        Ok("已断开".to_string())
+    } else {
+        Err(bt_error_line(&text, "断开失败"))
+    }
+}
+
+/// 忘记（移除）设备，同时删除配对信息。
+pub fn remove_bluetooth(address: &str) -> Result<String, String> {
+    let address = normalize_bt_address(address)?;
+    let info = get_bluetooth_info();
+    if !info.devices.iter().any(|d| d.address == address) {
+        return Err("设备不存在".to_string());
+    }
+    let text = run_bt_raw(&["remove", &address], 10)?;
+    let info = get_bluetooth_info();
+    if !info.devices.iter().any(|d| d.address == address) {
+        let mut cache = BT_RSSI.lock().unwrap_or_else(|e| e.into_inner());
+        cache.remove(&address);
+        Ok("已忘记设备".to_string())
+    } else {
+        Err(bt_error_line(&text, "忘记设备失败"))
+    }
 }
 
 /// rfkill 软锁状态（kind = "bluetooth"）。
@@ -479,10 +761,26 @@ pub fn set_bluetooth_power(enabled: bool) -> Result<(), String> {
     if bluetooth_controller_available() {
         if enabled {
             let _ = run_command(&rfkill_cmd(), &["unblock", "bluetooth"], 5);
-            run_command(&bluetoothctl_cmd(), &["power", "on"], 10)?;
+            // rfkill 解软锁后 BlueZ 需要一点时间把 hci0 拉起；立刻 power on 会偶发 Busy
+            let mut last = String::new();
+            for attempt in 0..5 {
+                std::thread::sleep(Duration::from_millis(if attempt == 0 { 450 } else { 300 }));
+                match run_command(&bluetoothctl_cmd(), &["power", "on"], 10) {
+                    Ok(_) => {
+                        last.clear();
+                        break;
+                    }
+                    Err(e) => last = e,
+                }
+            }
+            if !last.is_empty() {
+                return Err(last);
+            }
         } else {
-            run_command(&bluetoothctl_cmd(), &["power", "off"], 10)?;
-            let _ = run_command(&rfkill_cmd(), &["block", "bluetooth"], 5);
+            // 先下电（同时断开连接），再 rfkill 软锁保证重启后仍保持关闭
+            let power = run_command(&bluetoothctl_cmd(), &["power", "off"], 10);
+            let block = run_command(&rfkill_cmd(), &["block", "bluetooth"], 5);
+            power.and(block)?;
         }
         write_switch_state(BLUETOOTH_STATE_KEY, enabled);
         return Ok(());

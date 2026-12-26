@@ -369,7 +369,7 @@ mod imp {
         for _ in 0..3 {
             match dev.write_all(frame) {
                 Ok(()) => {
-                    eprintln!("[nfc-emulate] TX {}", super::hex(frame));
+                    tracing::debug!("[nfc-emulate] TX {}", super::hex(frame));
                     return Ok(());
                 }
                 Err(e) => {
@@ -400,7 +400,7 @@ mod imp {
         }
         let mut frame = hdr.to_vec();
         frame.extend_from_slice(&payload);
-        eprintln!("[nfc-emulate] RX {}", super::hex(&frame));
+        tracing::debug!("[nfc-emulate] RX {}", super::hex(&frame));
         Some(frame)
     }
 

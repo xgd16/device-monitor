@@ -1,14 +1,16 @@
 // 面板壳层：固定竖屏 540x1170 逻辑分辨率（SLINT_SCALE_FACTOR=2 → 物理 1080x2340）。
 // 结构：顶栏（状态/主机/时钟/模式选择器）+ 翻页容器（滑动切换）+ 底栏（IP/收发/页标/主题）。
 import { Theme } from "theme.slint";
-import { Sys, Clk, Ui, Vpn, Wifi } from "data.slint";
+import { Sys, Clk, Ui, Keypad, Vpn, Wifi, Launcher, SettingsApp, Terminal } from "data.slint";
 import { FlipClock, LiveDot, Mono, Tick, WifiSignal } from "widgets.slint";
 import { PageSystem } from "page-system.slint";
 import { PageToken } from "page-token.slint";
 import { PageClock } from "page-clock.slint";
-import { PageSettings } from "page-settings.slint";
 import { WifiOverlay } from "wifi.slint";
 import { VpnOverlay } from "vpn.slint";
+import { LauncherSheet } from "launcher.slint";
+import { SettingsAppView } from "settings-app.slint";
+import { TerminalAppView } from "terminal-app.slint";
 
 // 电源确认层按钮：filled=true 为实底主操作，false 为次级「取消」。
 component DialogBtn inherits Rectangle {
@@ -169,12 +171,13 @@ component PowerDialog inherits Rectangle {
 
 // Rust 侧要访问的全局与结构体必须从主文件 re-export
 export { Theme } from "theme.slint";
-export { Sys, Clk, Ui, Tok, Vpn, Wifi } from "data.slint";
-export { CoreRow, ThermalRow, ProcRow, SvcRow, RankRow, ChanRow, KeyRow, CityRow, ProgRow, WifiRow, VpnNode } from "data.slint";
+export { Sys, Clk, Ui, Tok, Vpn, Wifi, Launcher, SettingsApp, Terminal, Keypad } from "data.slint";
+export { CoreRow, ThermalRow, ProcRow, SvcRow, RankRow, ChanRow, KeyRow, CityRow, ProgRow, WifiRow, VpnNode, LauncherApp, KeyCap, KbPopupItem } from "data.slint";
 
 export component App inherits Window {
     width: 540px;
     height: 1170px;
+    title: "device-monitor";
     background: Theme.bg;
     default-font-family: Theme.font-body;
     // WiFi / 代理弹窗淡入淡出（常驻挂载，关闭时等 presence 归零再隐藏外层 Clip）
@@ -194,6 +197,24 @@ export component App inherits Window {
         duration: 180ms;
         easing: ease-out;
     }
+    // 底部上滑功能抽屉：presence 驱动遮罩淡入与抽屉滑入/滑出
+    property <float> launcher-presence: Launcher.visible ? 1.0 : 0.0;
+    animate launcher-presence {
+        duration: 300ms;
+        easing: ease-out;
+    }
+    // 设置 App 淡入淡出 + 面板上滑
+    property <float> settings-presence: SettingsApp.visible ? 1.0 : 0.0;
+    animate settings-presence {
+        duration: 240ms;
+        easing: ease-out;
+    }
+    // 终端 App 淡入淡出 + 面板上滑
+    property <float> terminal-presence: Terminal.visible ? 1.0 : 0.0;
+    animate terminal-presence {
+        duration: 240ms;
+        easing: ease-out;
+    }
 
     FocusScope {
         width: 100%;
@@ -202,8 +223,13 @@ export component App inherits Window {
             self.focus();
         }
         key-pressed(e) => {
-            // 电源确认层 / WiFi / 代理弹窗打开时吞掉所有按键，避免方向键在背后切页
-            if (Ui.power-pending != "" || Wifi.visible || Vpn.visible) {
+            // 终端打开时物理键盘输入转给终端（方向键/Tab/Backspace/可打印字符等）
+            if (Terminal.visible) {
+                Terminal.hardware-key(e.text, e.modifiers.control, e.modifiers.alt);
+                return accept;
+            }
+            // 电源确认层 / WiFi / 代理弹窗 / 功能抽屉 / 设置 App 打开时吞掉所有按键，避免方向键在背后切页
+            if (Ui.power-pending != "" || Wifi.visible || Vpn.visible || Launcher.visible || SettingsApp.visible) {
                 return accept;
             }
             if (e.text == Key.RightArrow) {
@@ -305,20 +331,20 @@ export component App inherits Window {
                 horizontal-alignment: TextHorizontalAlignment.right;
             }
 
-            // 模式选择器：四格等宽 127，选中格下方 2px 主墨线（滑动）
-            for i in [0, 1, 2, 3]: Rectangle {
-                x: 16px + i * 127px;
+            // 模式选择器：三格等宽 169，选中格下方 2px 主墨线（滑动；设置已移入抽屉 App）
+            for i in [0, 1, 2]: Rectangle {
+                x: 16px + i * 169px;
                 y: 56px;
-                width: 127px;
+                width: 169px;
                 height: 44px;
                 accessible-role: button;
-                accessible-label: ["系统监控", "Token 用量", "时钟", "设置"][i];
+                accessible-label: ["系统监控", "Token 用量", "时钟"][i];
                 Text {
                     x: 0px;
                     width: 100%;
                     height: 100%;
                     y: Theme.text-nudge;
-                    text: ["系统监控", "Token 用量", "时钟", "设置"][i];
+                    text: ["系统监控", "Token 用量", "时钟"][i];
                     font-size: 11px;
                     font-weight: Ui.page == i ? 700 : 400;
                     color: Ui.page == i ? Theme.emphasis : Theme.muted;
@@ -332,9 +358,9 @@ export component App inherits Window {
                 }
             }
             Rectangle {
-                x: 16px + Ui.page * 127px;
+                x: 16px + Ui.page * 169px;
                 y: 102px;
-                width: 127px;
+                width: 169px;
                 height: 2px;
                 background: Theme.emphasis;
                 animate x {
@@ -384,19 +410,65 @@ export component App inherits Window {
                     idx: 2;
                     y: 0px;
                 }
-                PageSettings {
-                    idx: 3;
-                    y: 0px;
-                }
             }
 
-            // ── 底轨：IP / 收发 / 页标 / 主题 ──
+            // ── 底轨：IP / 收发 / 页标 / 主题 / 上滑功能入口 ──
             Rectangle {
                 x: 0px;
                 y: 1096px;
                 width: 100%;
                 height: 74px;
                 background: Theme.card;
+
+                // 底部上滑手势区：放在底栏控件下层，页标圆点与主题按钮点击优先。
+                TouchArea {
+                    x: 0px;
+                    y: 0px;
+                    width: 100%;
+                    height: 100%;
+                    enabled: Ui.screen-on
+                        && root.launcher-presence <= 0.001
+                        && root.wifi-presence <= 0.001
+                        && root.vpn-presence <= 0.001
+                        && root.power-presence <= 0.001
+                        && !Launcher.visible
+                        && !SettingsApp.visible
+                        && !Terminal.visible
+                        && !Wifi.visible
+                        && !Vpn.visible
+                        && Ui.power-pending == "";
+                    property <length> start-x: 0px;
+                    property <length> start-y: 0px;
+                    property <bool> tracking: false;
+                    pointer-event(e) => {
+                        if (e.kind == PointerEventKind.down) {
+                            start-x = self.mouse-x;
+                            start-y = self.mouse-y;
+                            tracking = true;
+                        } else if (e.kind == PointerEventKind.up) {
+                            if (tracking) {
+                                let dx = self.mouse-x - start-x;
+                                let dy = self.mouse-y - start-y;
+                                if (dy <= -64px && abs(dy) > abs(dx) * 1.2) {
+                                    Launcher.open();
+                                }
+                            }
+                            tracking = false;
+                        } else if (e.kind == PointerEventKind.cancel) {
+                            tracking = false;
+                        }
+                    }
+                }
+
+                // 底部居中握把提示（不拦截触摸）
+                Rectangle {
+                    x: (parent.width - 44px) / 2;
+                    y: parent.height - 7px;
+                    width: 44px;
+                    height: 3px;
+                    border-radius: 1.5px;
+                    background: Theme.border;
+                }
             }
             Rectangle {
                 x: 0px;
@@ -472,13 +544,6 @@ export component App inherits Window {
                         Ui.go(2);
                     }
                 }
-                Tick {
-                    active: Ui.page == 3;
-                    idx: 3;
-                    pick => {
-                        Ui.go(3);
-                    }
-                }
             }
             Rectangle {
                 x: 478px;
@@ -506,6 +571,52 @@ export component App inherits Window {
                         Ui.toggle-theme();
                     }
                 }
+            }
+        }
+
+        // ── 底部上滑功能抽屉：常驻挂载，滑入/滑出（App 宫格由 launcher.rs 注册表驱动）──
+        // 放在电源/WiFi/代理层之下，这些覆盖层仍保持最高层级。
+        Rectangle {
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 100%;
+            visible: root.launcher-presence > 0.001 || Launcher.visible;
+            LauncherSheet {
+                x: 0px;
+                y: 0px;
+                presence: root.launcher-presence;
+                close => {
+                    Launcher.close();
+                }
+            }
+        }
+
+        // ── 设置 App：抽屉里的第一个 App，全屏覆盖；WiFi/代理/电源层在其上 ──
+        Rectangle {
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 100%;
+            visible: root.settings-presence > 0.001 || SettingsApp.visible;
+            SettingsAppView {
+                x: 0px;
+                y: (1.0 - root.settings-presence) * 18px;
+                presence: root.settings-presence;
+            }
+        }
+
+        // ── 终端 App：抽屉里的第二个 App，全屏覆盖（本机 PTY，不经过服务端）──
+        Rectangle {
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 100%;
+            visible: root.terminal-presence > 0.001 || Terminal.visible;
+            TerminalAppView {
+                x: 0px;
+                y: (1.0 - root.terminal-presence) * 18px;
+                presence: root.terminal-presence;
             }
         }
 

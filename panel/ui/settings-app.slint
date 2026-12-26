@@ -1,0 +1,1436 @@
+// 设置 App（抽屉里的第一个 App）：全屏覆盖层，分组首页 + 子页。
+//
+// 页面编号：0 首页 / 1 显示与外观 / 2 网络与连接 / 3 系统 / 4 电源 / 5 蓝牙 / 6 GPS
+// 页面切换由 Rust settings_app.rs 驱动的 SettingsApp.page；子页返回逻辑也在 Rust。
+// 视觉沿用「台面仪表」：方角、发丝线、主墨、mono 小标题、深/浅主题令牌。
+import { Theme } from "theme.slint";
+import { Sys, Ui, SettingsApp, Wifi, Vpn } from "data.slint";
+import { FlipText, Mono, SheetHead, SegItem, KeyRow } from "widgets.slint";
+import { ListView } from "std-widgets.slint";
+
+// ── 亮度滑块（与旧设置页一致）──
+component BrightSlider inherits Rectangle {
+    in property <float> value: 50.0;
+    in property <color> tint: Theme.accent;
+    callback changed(float);
+    callback grabbed();
+    callback released();
+    property <length> knob: 22px;
+    property <length> track-x: root.knob / 2;
+    property <length> track-w: root.width - root.knob;
+    property <float> pct: Math.max(2.0, Math.min(root.value, 100.0));
+
+    public function pct-at(x: length) -> float {
+        Math.max(2.0, Math.min(100.0, (x - root.track-x) / root.track-w * 100.0))
+    }
+
+    Rectangle {
+        x: root.track-x;
+        y: (root.height - 8px) / 2;
+        width: root.track-w;
+        height: 8px;
+        border-radius: 4px;
+        background: Theme.track;
+        Rectangle {
+            x: 0px;
+            width: parent.width * root.pct / 100;
+            height: 100%;
+            border-radius: 4px;
+            background: root.tint;
+        }
+    }
+    Rectangle {
+        x: root.track-x + root.track-w * root.pct / 100 - root.knob / 2;
+        y: (root.height - root.knob) / 2;
+        width: root.knob;
+        height: root.knob;
+        border-radius: root.knob / 2;
+        background: Theme.card;
+        border-width: 2.5px;
+        border-color: root.tint;
+        Rectangle {
+            x: (parent.width - 6px) / 2;
+            y: (parent.height - 6px) / 2;
+            width: 6px;
+            height: 6px;
+            border-radius: 3px;
+            background: root.tint;
+        }
+    }
+    TouchArea {
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) {
+                root.grabbed();
+            }
+            if (e.kind == PointerEventKind.down || (e.kind == PointerEventKind.move && self.pressed)) {
+                root.changed(root.pct-at(self.mouse-x));
+            }
+            if (e.kind == PointerEventKind.up) {
+                root.changed(root.pct-at(self.mouse-x));
+                root.released();
+            }
+            if (e.kind == PointerEventKind.cancel) {
+                root.released();
+            }
+        }
+    }
+}
+
+component MiniBtn inherits Rectangle {
+    in property <string> label;
+    in property <bool> enabled: true;
+    in property <bool> selected: false;
+    in property <bool> strong: false;
+    in property <color> tint: Theme.emphasis;
+    callback pick();
+
+    height: 36px;
+    border-radius: 4px;
+    background: root.selected
+        ? root.tint.with-alpha(0.16)
+        : (root.strong ? root.tint.with-alpha(0.10) : Theme.card);
+    border-width: 1px;
+    border-color: root.enabled
+        ? ((root.selected || root.strong) ? root.tint.with-alpha(0.60) : Theme.border)
+        : Theme.border;
+    Text {
+        x: 2px;
+        y: Theme.text-nudge;
+        width: parent.width - 4px;
+        height: 100%;
+        text: root.label;
+        font-size: 9.5px;
+        font-weight: 700;
+        color: root.enabled ? ((root.selected || root.strong) ? root.tint : Theme.fg) : Theme.muted;
+        font-family: Theme.font-body;
+        horizontal-alignment: TextHorizontalAlignment.center;
+        vertical-alignment: TextVerticalAlignment.center;
+        overflow: elide;
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        clicked => {
+            root.pick();
+        }
+    }
+    opacity: root.enabled ? (ta.pressed ? 0.72 : 1.0) : 0.42;
+    animate opacity {
+        duration: 120ms;
+        easing: ease-out;
+    }
+}
+
+component Toggle inherits Rectangle {
+    in property <bool> checked: false;
+    in property <bool> enabled: true;
+    callback toggled();
+
+    width: 54px;
+    height: 32px;
+    border-radius: 16px;
+    background: root.checked ? Theme.emphasis : Theme.track;
+    border-width: 1px;
+    border-color: Theme.border;
+    Rectangle {
+        x: root.checked ? parent.width - self.width - 3px : 3px;
+        y: 3px;
+        width: 24px;
+        height: 24px;
+        border-radius: 12px;
+        background: Theme.card;
+        animate x {
+            duration: 140ms;
+            easing: ease-out;
+        }
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        clicked => {
+            root.toggled();
+        }
+    }
+    opacity: root.enabled ? (ta.pressed ? 0.75 : 1.0) : 0.45;
+}
+
+component NavRow inherits Rectangle {
+    in property <string> title;
+    in property <string> sub;
+    in property <string> status: "";
+    in property <color> status-tint: Theme.muted;
+    callback pick();
+
+    height: 88px;
+    border-radius: 4px;
+    background: Theme.card;
+    border-width: 1px;
+    border-color: ta.pressed ? Theme.emphasis.with-alpha(0.60) : Theme.border;
+
+    Text {
+        x: 16px;
+        y: 13px;
+        width: parent.width - 180px;
+        height: 24px;
+        text: root.title;
+        font-size: 14px;
+        font-weight: 700;
+        color: Theme.emphasis;
+        font-family: Theme.font-body;
+        vertical-alignment: TextVerticalAlignment.center;
+        overflow: elide;
+    }
+    Text {
+        x: 16px;
+        y: 42px;
+        width: parent.width - 32px;
+        height: 26px;
+        text: root.sub;
+        font-size: 9px;
+        color: Theme.muted;
+        font-family: Theme.font-body;
+        vertical-alignment: TextVerticalAlignment.center;
+        overflow: elide;
+    }
+    Text {
+        x: parent.width - 172px;
+        y: 13px;
+        width: 136px;
+        height: 24px;
+        text: root.status;
+        font-size: 9.5px;
+        color: root.status-tint;
+        font-family: Theme.font-body;
+        horizontal-alignment: TextHorizontalAlignment.right;
+        vertical-alignment: TextVerticalAlignment.center;
+        overflow: elide;
+    }
+    Text {
+        x: parent.width - 32px;
+        y: 12px;
+        width: 20px;
+        height: 24px;
+        text: "›";
+        font-size: 18px;
+        color: Theme.muted;
+        horizontal-alignment: TextHorizontalAlignment.center;
+        vertical-alignment: TextVerticalAlignment.center;
+    }
+    ta := TouchArea {
+        clicked => {
+            root.pick();
+        }
+    }
+    opacity: ta.pressed ? 0.78 : 1.0;
+    animate opacity {
+        duration: 140ms;
+        easing: ease-out;
+    }
+}
+
+component PowerBtn inherits Rectangle {
+    in property <string> label;
+    in property <string> sub;
+    in property <color> tint: Theme.error;
+    in property <bool> enabled: true;
+    callback pick();
+
+    height: 96px;
+    border-radius: 4px;
+    background: root.tint.with-alpha(root.enabled ? 0.08 : 0.02);
+    border-width: 1px;
+    border-color: root.enabled ? root.tint.with-alpha(0.55) : Theme.border;
+    Text {
+        x: 20px;
+        y: 18px;
+        height: 28px;
+        text: root.label;
+        font-size: 17px;
+        font-weight: 700;
+        color: root.enabled ? root.tint : Theme.muted;
+        font-family: Theme.font-body;
+        vertical-alignment: TextVerticalAlignment.center;
+    }
+    Text {
+        x: 20px;
+        y: 52px;
+        width: parent.width - 40px;
+        height: 22px;
+        text: root.sub;
+        font-size: 9px;
+        color: Theme.muted;
+        font-family: Theme.font-body;
+        vertical-alignment: TextVerticalAlignment.center;
+        overflow: elide;
+    }
+    Text {
+        x: parent.width - 46px;
+        y: 18px;
+        width: 26px;
+        height: 28px;
+        text: "›";
+        font-size: 18px;
+        color: root.enabled ? root.tint : Theme.muted;
+        horizontal-alignment: TextHorizontalAlignment.center;
+        vertical-alignment: TextVerticalAlignment.center;
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        clicked => {
+            root.pick();
+        }
+    }
+    opacity: root.enabled ? (ta.pressed ? 0.76 : 1.0) : 0.42;
+    animate opacity {
+        duration: 140ms;
+        easing: ease-out;
+    }
+}
+
+component BtRow inherits Rectangle {
+    in property <string> address;
+    in property <string> dev-name;
+    in property <bool> paired;
+    in property <bool> connected;
+    in property <string> rssi-str;
+    in property <bool> busy;
+    in property <bool> disabled;
+
+    callback pair-dev();
+    callback connect-dev();
+    callback disconnect-dev();
+    callback remove-dev();
+
+    height: 88px;
+    background: Theme.card;
+
+    Rectangle {
+        x: 0px;
+        y: parent.height - 1px;
+        width: 100%;
+        height: 1px;
+        background: Theme.border;
+    }
+    if root.connected : Rectangle {
+        x: 0px;
+        y: 0px;
+        width: 3px;
+        height: 100%;
+        background: Theme.emphasis;
+    }
+    Text {
+        x: 14px;
+        y: 10px;
+        width: parent.width - 190px;
+        height: 24px;
+        text: root.dev-name == "" ? root.address : root.dev-name;
+        font-size: 12px;
+        font-weight: 700;
+        color: Theme.emphasis;
+        font-family: Theme.font-body;
+        vertical-alignment: TextVerticalAlignment.center;
+        overflow: elide;
+    }
+    Text {
+        x: 14px;
+        y: 36px;
+        width: parent.width - 190px;
+        height: 18px;
+        text: root.address + (root.rssi-str == "" ? "" : " · " + root.rssi-str);
+        font-size: 8px;
+        color: Theme.muted;
+        font-family: Theme.font-mono;
+        vertical-alignment: TextVerticalAlignment.center;
+        overflow: elide;
+    }
+    Text {
+        x: 14px;
+        y: 56px;
+        width: parent.width - 190px;
+        height: 20px;
+        text: root.busy
+            ? "处理中…"
+            : (root.connected ? "已连接" : (root.paired ? "已配对 · 未连接" : "未配对"));
+        font-size: 9px;
+        color: root.busy
+            ? Theme.warning
+            : (root.connected ? Theme.success : (root.paired ? Theme.info : Theme.muted));
+        font-family: Theme.font-body;
+        vertical-alignment: TextVerticalAlignment.center;
+        overflow: elide;
+    }
+
+    if !root.paired && !root.connected : MiniBtn {
+        x: parent.width - 100px;
+        y: 26px;
+        width: 88px;
+        height: 36px;
+        label: "配对";
+        strong: true;
+        enabled: !root.disabled && !root.busy;
+        pick => {
+            root.pair-dev();
+        }
+    }
+    if root.paired && !root.connected : HorizontalLayout {
+        x: parent.width - 190px;
+        y: 26px;
+        width: 178px;
+        height: 36px;
+        spacing: 8px;
+        alignment: end;
+        MiniBtn {
+            width: 82px;
+            height: 36px;
+            label: "连接";
+            strong: true;
+            enabled: !root.disabled && !root.busy;
+            pick => {
+                root.connect-dev();
+            }
+        }
+        MiniBtn {
+            width: 82px;
+            height: 36px;
+            label: "忘记";
+            tint: Theme.error;
+            enabled: !root.disabled && !root.busy;
+            pick => {
+                root.remove-dev();
+            }
+        }
+    }
+    if root.connected : HorizontalLayout {
+        x: parent.width - 190px;
+        y: 26px;
+        width: 178px;
+        height: 36px;
+        spacing: 8px;
+        alignment: end;
+        MiniBtn {
+            width: 82px;
+            height: 36px;
+            label: "断开";
+            enabled: !root.disabled && !root.busy;
+            pick => {
+                root.disconnect-dev();
+            }
+        }
+        MiniBtn {
+            width: 82px;
+            height: 36px;
+            label: "忘记";
+            tint: Theme.error;
+            enabled: !root.disabled && !root.busy;
+            pick => {
+                root.remove-dev();
+            }
+        }
+    }
+}
+
+component ConfirmDialog inherits Rectangle {
+    in property <string> title;
+    in property <string> body;
+    in property <string> confirm-label: "确认";
+    in property <color> tint: Theme.error;
+    callback cancel();
+    callback confirm();
+
+    width: 100%;
+    height: 100%;
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        background: #000000;
+        opacity: 0.72;
+    }
+    TouchArea {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        clicked => {
+            root.cancel();
+        }
+    }
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: 448px;
+        height: 256px;
+        border-radius: 6px;
+        background: Theme.card-alt;
+        border-width: 1px;
+        border-color: Theme.border;
+
+        TouchArea {
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 100%;
+        }
+        Rectangle {
+            x: 24px;
+            y: 20px;
+            width: 42px;
+            height: 3px;
+            background: root.tint;
+        }
+        Text {
+            x: 24px;
+            y: 34px;
+            width: parent.width - 48px;
+            height: 28px;
+            text: root.title;
+            font-size: 18px;
+            font-weight: 700;
+            color: Theme.emphasis;
+            font-family: Theme.font-body;
+            vertical-alignment: TextVerticalAlignment.center;
+            overflow: elide;
+        }
+        Text {
+            x: 24px;
+            y: 78px;
+            width: parent.width - 48px;
+            height: 84px;
+            text: root.body;
+            font-size: 10px;
+            color: Theme.muted;
+            font-family: Theme.font-body;
+            wrap: word-wrap;
+        }
+        MiniBtn {
+            x: 24px;
+            y: 188px;
+            width: 188px;
+            height: 48px;
+            label: "取消";
+            pick => {
+                root.cancel();
+            }
+        }
+        MiniBtn {
+            x: 236px;
+            y: 188px;
+            width: 188px;
+            height: 48px;
+            label: root.confirm-label;
+            strong: true;
+            tint: root.tint;
+            pick => {
+                root.confirm();
+            }
+        }
+    }
+}
+
+export component SettingsAppView inherits Rectangle {
+    in property <float> presence: 1.0;
+
+    width: 100%;
+    height: 100%;
+    background: Theme.bg;
+    opacity: root.presence;
+
+    property <string> page-title: SettingsApp.page == 1 ? "显示与外观"
+        : (SettingsApp.page == 2 ? "网络与连接"
+        : (SettingsApp.page == 3 ? "系统"
+        : (SettingsApp.page == 4 ? "电源"
+        : (SettingsApp.page == 5 ? "蓝牙"
+        : (SettingsApp.page == 6 ? "GPS" : "设置")))));
+    property <string> page-code: SettingsApp.page == 1 ? "DISPLAY"
+        : (SettingsApp.page == 2 ? "CONNECTIVITY"
+        : (SettingsApp.page == 3 ? "SYSTEM"
+        : (SettingsApp.page == 4 ? "POWER"
+        : (SettingsApp.page == 5 ? "BLUETOOTH"
+        : (SettingsApp.page == 6 ? "GPS" : "SETTINGS")))));
+
+    // ── 顶栏：返回键 + 标题 + mono 编码 ──
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 96px;
+        background: Theme.card;
+    }
+    Rectangle {
+        x: 0px;
+        y: 95px;
+        width: 100%;
+        height: 1px;
+        background: Theme.border;
+    }
+    back-ta := TouchArea {
+        x: 16px;
+        y: 20px;
+        width: 46px;
+        height: 46px;
+        clicked => {
+            if (SettingsApp.page == 0) {
+                SettingsApp.close();
+            } else {
+                SettingsApp.back();
+            }
+        }
+    }
+    Rectangle {
+        x: 16px;
+        y: 20px;
+        width: 46px;
+        height: 46px;
+        border-radius: 4px;
+        background: Theme.card-alt;
+        border-width: 1px;
+        border-color: back-ta.pressed ? Theme.emphasis.with-alpha(0.6) : Theme.border;
+        Text {
+            x: 0px;
+            y: Theme.text-nudge;
+            width: 100%;
+            height: 100%;
+            text: "‹";
+            font-size: 28px;
+            color: Theme.emphasis;
+            horizontal-alignment: TextHorizontalAlignment.center;
+            vertical-alignment: TextVerticalAlignment.center;
+        }
+    }
+    Text {
+        x: 78px;
+        y: 18px;
+        width: 300px;
+        height: 30px;
+        text: root.page-title;
+        font-size: 20px;
+        font-weight: 700;
+        color: Theme.emphasis;
+        font-family: Theme.font-body;
+        vertical-alignment: TextVerticalAlignment.center;
+        overflow: elide;
+    }
+    Mono {
+        x: 78px;
+        y: 50px;
+        width: 320px;
+        height: 16px;
+        text: "CONTROL · " + root.page-code;
+        font-size: 8px;
+        letter-spacing: 1.2px;
+        color: Theme.muted;
+        vertical-alignment: TextVerticalAlignment.center;
+        overflow: elide;
+    }
+    Text {
+        x: parent.width - 152px;
+        y: 24px;
+        width: 132px;
+        height: 38px;
+        text: SettingsApp.page == 1
+            ? Ui.brightness-text
+            : (SettingsApp.page == 2
+                ? (Sys.online ? "ONLINE" : "OFFLINE")
+                : (SettingsApp.page == 5 ? (Sys.bt-on ? "ON" : "OFF") : (SettingsApp.page == 6 ? (Sys.gps-on ? "ON" : "OFF") : "v" + Ui.panel-version)));
+        font-size: 10px;
+        font-family: Theme.font-mono;
+        color: Theme.muted;
+        horizontal-alignment: TextHorizontalAlignment.right;
+        vertical-alignment: TextVerticalAlignment.center;
+        overflow: elide;
+    }
+
+    // ═══════════ 0 首页 ═══════════
+    if SettingsApp.page == 0 : Rectangle {
+        x: 16px;
+        y: 112px;
+        width: 508px;
+        height: 1038px;
+        background: transparent;
+
+        SheetHead {
+            x: 0px;
+            y: 0px;
+            width: 508px;
+            title: "控制中心";
+            meta: "SETTINGS";
+        }
+        NavRow {
+            x: 0px;
+            y: 34px;
+            width: 508px;
+            title: "显示与外观";
+            sub: "亮度 " + Ui.brightness-text + " · " + (Theme.dark ? "深色主题" : "浅色主题")
+                + (Ui.flip ? " · 已反转" : " · 正常方向");
+            status: Ui.brightness-text;
+            status-tint: Theme.emphasis;
+            pick => {
+                SettingsApp.go(1);
+            }
+        }
+        NavRow {
+            x: 0px;
+            y: 134px;
+            width: 508px;
+            title: "网络与连接";
+            sub: (Sys.wifi-ok ? Sys.wifi-ssid : "WiFi 未连接")
+                + " · " + Sys.bt
+                + " · GPS " + (Sys.gps-on ? (Sys.gps-fix == "" ? "已开启" : Sys.gps-fix) : "关闭");
+            status: Sys.vpn-node;
+            status-tint: Sys.vpn-ok ? Theme.success : Theme.muted;
+            pick => {
+                SettingsApp.go(2);
+            }
+        }
+        NavRow {
+            x: 0px;
+            y: 234px;
+            width: 508px;
+            title: "系统";
+            sub: Sys.os-version + " · " + Sys.hostname + " · 采集 " + Sys.refresh-secs + "s";
+            status: Sys.online ? "在线" : "离线";
+            status-tint: Sys.online ? Theme.success : Theme.error;
+            pick => {
+                SettingsApp.go(3);
+            }
+        }
+        NavRow {
+            x: 0px;
+            y: 334px;
+            width: 508px;
+            title: "电源";
+            sub: "重启 / 关机（需二次确认）· 运行 " + Sys.uptime;
+            status: Ui.power-busy ? "执行中…" : "";
+            pick => {
+                SettingsApp.go(4);
+            }
+        }
+
+        Text {
+            x: 0px;
+            y: 456px;
+            width: 508px;
+            height: 22px;
+            text: "物理屏控制中心 · 配置存 SQLite settings 表 · 改动立即生效";
+            font-size: 8.5px;
+            color: Theme.muted;
+            font-family: Theme.font-body;
+            overflow: elide;
+        }
+    }
+
+    // ═══════════ 1 显示与外观 ═══════════
+    if SettingsApp.page == 1 : Rectangle {
+        x: 16px;
+        y: 112px;
+        width: 508px;
+        height: 1038px;
+        background: transparent;
+
+        SheetHead {
+            x: 0px;
+            y: 0px;
+            width: 508px;
+            title: "屏幕亮度";
+            meta: Ui.brightness-text;
+        }
+        FlipText {
+            x: 0px;
+            y: 28px;
+            width: 508px;
+            height: 46px;
+            text: Ui.brightness-text;
+            font-size: 36px;
+            font-weight: 700;
+            ink: Theme.emphasis;
+            h-align: TextHorizontalAlignment.right;
+            animate-enabled: SettingsApp.page == 1 && !Ui.bright-drag;
+            duration: 220ms;
+        }
+        BrightSlider {
+            x: 0px;
+            y: 84px;
+            width: 508px;
+            height: 64px;
+            value: Ui.brightness;
+            tint: Theme.emphasis;
+            changed(v) => {
+                Ui.brightness = v;
+                Ui.set-brightness(v);
+            }
+            grabbed => {
+                Ui.bright-drag = true;
+            }
+            released => {
+                Ui.bright-drag = false;
+            }
+        }
+        HorizontalLayout {
+            x: 0px;
+            y: 156px;
+            width: 508px;
+            height: 40px;
+            spacing: 6px;
+            MiniBtn {
+                horizontal-stretch: 1;
+                height: 40px;
+                label: "−5";
+                pick => {
+                    Ui.set-brightness(Math.max(2.0, Ui.brightness - 5.0));
+                }
+            }
+            for v in [10, 25, 50, 75, 100] : MiniBtn {
+                horizontal-stretch: 1;
+                height: 40px;
+                label: "\{v}%";
+                selected: Math.round(Ui.brightness) == v;
+                pick => {
+                    Ui.set-brightness(v);
+                }
+            }
+            MiniBtn {
+                horizontal-stretch: 1;
+                height: 40px;
+                label: "+5";
+                pick => {
+                    Ui.set-brightness(Math.min(100.0, Ui.brightness + 5.0));
+                }
+            }
+        }
+        Text {
+            x: 0px;
+            y: 204px;
+            width: 508px;
+            height: 20px;
+            text: "拖动即时生效 · 下限 2% · 预设立即下发并写入 settings 表";
+            font-size: 8.5px;
+            color: Theme.muted;
+            font-family: Theme.font-body;
+            overflow: elide;
+        }
+
+        SheetHead {
+            x: 0px;
+            y: 256px;
+            width: 508px;
+            title: "外观主题";
+            meta: Theme.dark ? "深色" : "浅色";
+        }
+        Rectangle {
+            x: 0px;
+            y: 288px;
+            width: 508px;
+            height: 64px;
+            border-radius: 4px;
+            background: Theme.card;
+            border-width: 1px;
+            border-color: Theme.border;
+        }
+        SegItem {
+            x: 4px;
+            y: 292px;
+            width: 248px;
+            height: 56px;
+            label: "深色";
+            sub: "夜间友好";
+            sel: Theme.dark;
+            pick => {
+                if (!Theme.dark) {
+                    Ui.toggle-theme();
+                }
+            }
+        }
+        SegItem {
+            x: 256px;
+            y: 292px;
+            width: 248px;
+            height: 56px;
+            label: "浅色";
+            sub: "强光可读";
+            sel: !Theme.dark;
+            pick => {
+                if (Theme.dark) {
+                    Ui.toggle-theme();
+                }
+            }
+        }
+        Text {
+            x: 0px;
+            y: 360px;
+            width: 508px;
+            height: 20px;
+            text: "当前 " + (Theme.dark ? "深色" : "浅色") + " · 立即生效并持久化";
+            font-size: 8.5px;
+            color: Theme.muted;
+            font-family: Theme.font-body;
+            overflow: elide;
+        }
+
+        SheetHead {
+            x: 0px;
+            y: 412px;
+            width: 508px;
+            title: "屏幕反转";
+            meta: Ui.flip ? "已反转 180°" : "正常方向";
+        }
+        Rectangle {
+            x: 0px;
+            y: 444px;
+            width: 508px;
+            height: 64px;
+            border-radius: 4px;
+            background: Theme.card;
+            border-width: 1px;
+            border-color: Theme.border;
+        }
+        SegItem {
+            x: 4px;
+            y: 448px;
+            width: 500px;
+            height: 56px;
+            label: "反转屏幕 180°";
+            sub: Ui.flip ? "已反转（点击恢复）" : "正常方向（点击翻转 180°）";
+            sel: Ui.flip;
+            pick => {
+                SettingsApp.flip-confirm = true;
+            }
+        }
+        Text {
+            x: 0px;
+            y: 516px;
+            width: 508px;
+            height: 20px;
+            text: "固定竖屏 540 × 1170 · 切换会重启面板（约 5 秒），屏幕短暂中断";
+            font-size: 8.5px;
+            color: Theme.muted;
+            font-family: Theme.font-body;
+            overflow: elide;
+        }
+    }
+
+    // ═══════════ 2 网络与连接 ═══════════
+    if SettingsApp.page == 2 : Rectangle {
+        x: 16px;
+        y: 112px;
+        width: 508px;
+        height: 1038px;
+        background: transparent;
+
+        SheetHead {
+            x: 0px;
+            y: 0px;
+            width: 508px;
+            title: "网络与连接";
+            meta: Sys.online ? "ONLINE" : "OFFLINE";
+            meta-tint: Sys.online ? Theme.success : Theme.error;
+        }
+        NavRow {
+            x: 0px;
+            y: 34px;
+            width: 508px;
+            title: "WiFi";
+            sub: Sys.wifi-ok
+                ? Sys.wifi-detail + " · 点击打开 WiFi 管理"
+                : "未连接 · 点击打开 WiFi 管理（扫描 / 连接 / 断开 / 忘记）";
+            status: Sys.wifi-ok ? Sys.wifi-ssid : "未连接";
+            status-tint: Sys.wifi-ok ? Theme.success : Theme.muted;
+            pick => {
+                Wifi.open-wifi();
+            }
+        }
+        NavRow {
+            x: 0px;
+            y: 134px;
+            width: 508px;
+            title: "代理节点";
+            sub: Sys.vpn-mode + " · " + Sys.vpn-conn + " · 点击管理模式与节点";
+            status: Sys.vpn-node;
+            status-tint: Sys.vpn-ok ? Theme.success : Theme.muted;
+            pick => {
+                Vpn.open-vpn();
+            }
+        }
+        NavRow {
+            x: 0px;
+            y: 234px;
+            width: 508px;
+            title: "蓝牙";
+            sub: Sys.bt-name == ""
+                ? "适配器未命名 · 点击进入扫描 / 配对 / 连接"
+                : Sys.bt-name + " · " + Sys.bt-address + " · 点击进入设备管理";
+            status: Sys.bt;
+            status-tint: Sys.bt-on ? Theme.success : Theme.muted;
+            pick => {
+                SettingsApp.go(5);
+            }
+        }
+        NavRow {
+            x: 0px;
+            y: 334px;
+            width: 508px;
+            title: "GPS";
+            sub: "perseus-gps · 点击查看定位状态与坐标";
+            status: Sys.gps-on ? (Sys.gps-fix == "" ? "已开启" : Sys.gps-fix) : "已关闭";
+            status-tint: Sys.gps-on ? Theme.success : Theme.muted;
+            pick => {
+                SettingsApp.go(6);
+            }
+        }
+        Text {
+            x: 0px;
+            y: 456px;
+            width: 508px;
+            height: 22px;
+            text: "WiFi 管理页支持扫描 / 连接 / 断开 / 忘记网络；代理由 mihomo 控制器管理";
+            font-size: 8.5px;
+            color: Theme.muted;
+            font-family: Theme.font-body;
+            overflow: elide;
+        }
+    }
+
+    // ═══════════ 3 系统 ═══════════
+    if SettingsApp.page == 3 : Rectangle {
+        x: 16px;
+        y: 112px;
+        width: 508px;
+        height: 1038px;
+        background: transparent;
+
+        SheetHead {
+            x: 0px;
+            y: 0px;
+            width: 508px;
+            title: "采集间隔";
+            meta: "\{Sys.refresh-secs}s";
+        }
+        Rectangle {
+            x: 0px;
+            y: 32px;
+            width: 508px;
+            height: 60px;
+            border-radius: 4px;
+            background: Theme.card;
+            border-width: 1px;
+            border-color: Theme.border;
+            opacity: SettingsApp.refresh-busy ? 0.55 : 1.0;
+            for i in 4 : SegItem {
+                x: 4px + i * 125px;
+                y: 4px;
+                width: 125px;
+                height: 52px;
+                label: "\{[1, 3, 5, 10][i]}s";
+                sub: i == 0 ? "高频" : (i == 1 ? "标准" : (i == 2 ? "均衡" : "省电"));
+                sel: Sys.refresh-secs == [1, 3, 5, 10][i];
+                pick => {
+                    SettingsApp.set-refresh([1, 3, 5, 10][i]);
+                }
+            }
+        }
+        Text {
+            x: 0px;
+            y: 100px;
+            width: 508px;
+            height: 20px;
+            text: SettingsApp.refresh-error != ""
+                ? SettingsApp.refresh-error
+                : (SettingsApp.refresh-busy ? "正在保存采集间隔…" : "立即作用于采集心跳、WS 推送与面板刷新，重启保留");
+            font-size: 8.5px;
+            color: SettingsApp.refresh-error != "" ? Theme.error : Theme.muted;
+            font-family: Theme.font-body;
+            overflow: elide;
+        }
+
+        SheetHead {
+            x: 0px;
+            y: 142px;
+            width: 508px;
+            title: "系统信息";
+            meta: "SYSTEM";
+        }
+        KeyRow { x: 0px; y: 172px; width: 508px; height: 32px; k: "系统版本"; v: Sys.os-version; }
+        KeyRow { x: 0px; y: 206px; width: 508px; height: 32px; k: "系统名称"; v: Sys.os-name; }
+        KeyRow { x: 0px; y: 240px; width: 508px; height: 32px; k: "内核版本"; v: Sys.kernel-version; }
+        KeyRow { x: 0px; y: 274px; width: 508px; height: 32px; k: "系统架构"; v: Sys.os-arch; }
+        KeyRow { x: 0px; y: 308px; width: 508px; height: 32px; k: "设备型号"; v: Sys.device-model; }
+        KeyRow { x: 0px; y: 342px; width: 508px; height: 32px; k: "主机名"; v: Sys.hostname; }
+        KeyRow { x: 0px; y: 376px; width: 508px; height: 32px; k: "IPv4"; v: Sys.ip; }
+        KeyRow { x: 0px; y: 410px; width: 508px; height: 32px; k: "面板版本"; v: "v" + Ui.panel-version; }
+        KeyRow { x: 0px; y: 444px; width: 508px; height: 32px; k: "运行时长"; v: Sys.uptime; }
+        KeyRow { x: 0px; y: 478px; width: 508px; height: 32px; k: "系统负载"; v: Sys.load; }
+        KeyRow { x: 0px; y: 512px; width: 508px; height: 32px; k: "CPU"; v: Sys.cpu-str + "% · " + Sys.governor; }
+        KeyRow { x: 0px; y: 546px; width: 508px; height: 32px; k: "内存"; v: Sys.mem-str + "% · " + Sys.mem-used + " / " + Sys.mem-total; }
+        KeyRow { x: 0px; y: 580px; width: 508px; height: 32px; k: "磁盘"; v: Sys.disk-str + "% · " + Sys.disk-used + " / " + Sys.disk-total; }
+        KeyRow { x: 0px; y: 614px; width: 508px; height: 32px; k: "电池"; v: Sys.bat-str + (Sys.bat-charging ? " · 充电中" : "") + (Sys.bat-temp-str == "" ? "" : " · " + Sys.bat-temp-str); }
+        Text {
+            x: 0px;
+            y: 668px;
+            width: 508px;
+            height: 20px;
+            text: "配置存 SQLite settings 表 · 系统信息来自 /api/system/info 与实时采集";
+            font-size: 8px;
+            color: Theme.muted;
+            font-family: Theme.font-body;
+            overflow: elide;
+        }
+    }
+
+    // ═══════════ 4 电源 ═══════════
+    if SettingsApp.page == 4 : Rectangle {
+        x: 16px;
+        y: 112px;
+        width: 508px;
+        height: 1038px;
+        background: transparent;
+
+        SheetHead {
+            x: 0px;
+            y: 0px;
+            width: 508px;
+            title: "电源操作";
+            meta: "需二次确认";
+        }
+        PowerBtn {
+            x: 0px;
+            y: 36px;
+            width: 508px;
+            label: "重启";
+            sub: "reboot · 重启后设备约 40 秒恢复显示";
+            tint: Theme.emphasis;
+            enabled: !Ui.power-busy;
+            pick => {
+                Ui.power-error = "";
+                Ui.power-pending = "reboot";
+            }
+        }
+        PowerBtn {
+            x: 0px;
+            y: 148px;
+            width: 508px;
+            label: "关机";
+            sub: "poweroff · 关机后需长按电源键开机";
+            tint: Theme.error;
+            enabled: !Ui.power-busy;
+            pick => {
+                Ui.power-error = "";
+                Ui.power-pending = "poweroff";
+            }
+        }
+        Text {
+            x: 0px;
+            y: 268px;
+            width: 508px;
+            height: 40px;
+            text: "重启 / 关机都会中断采集与面板显示，点击后需在确认层再次确认。";
+            font-size: 9px;
+            color: Theme.muted;
+            font-family: Theme.font-body;
+            wrap: word-wrap;
+        }
+        Text {
+            x: 0px;
+            y: 320px;
+            width: 508px;
+            height: 20px;
+            text: "当前运行时长 " + Sys.uptime + " · 负载 " + Sys.load;
+            font-size: 8.5px;
+            color: Theme.muted;
+            font-family: Theme.font-body;
+            overflow: elide;
+        }
+    }
+
+    // ═══════════ 5 蓝牙 ═══════════
+    if SettingsApp.page == 5 : Rectangle {
+        x: 16px;
+        y: 112px;
+        width: 508px;
+        height: 1038px;
+        background: transparent;
+
+        SheetHead {
+            x: 0px;
+            y: 0px;
+            width: 508px;
+            title: "适配器";
+            meta: Sys.bt-on ? "已开启" : "已关闭";
+            meta-tint: Sys.bt-on ? Theme.success : Theme.muted;
+        }
+        Rectangle {
+            x: 0px;
+            y: 32px;
+            width: 508px;
+            height: 88px;
+            border-radius: 4px;
+            background: Theme.card;
+            border-width: 1px;
+            border-color: Theme.border;
+
+            Text {
+                x: 16px;
+                y: 14px;
+                width: parent.width - 100px;
+                height: 24px;
+                text: Sys.bt-name == "" ? "蓝牙适配器" : Sys.bt-name;
+                font-size: 14px;
+                font-weight: 700;
+                color: Theme.emphasis;
+                font-family: Theme.font-body;
+                vertical-alignment: TextVerticalAlignment.center;
+                overflow: elide;
+            }
+            Mono {
+                x: 16px;
+                y: 42px;
+                width: parent.width - 100px;
+                height: 18px;
+                text: Sys.bt-address == "" ? "--" : Sys.bt-address;
+                font-size: 9px;
+                color: Theme.muted;
+                vertical-alignment: TextVerticalAlignment.center;
+                overflow: elide;
+            }
+            Text {
+                x: 16px;
+                y: 62px;
+                width: parent.width - 100px;
+                height: 18px;
+                text: Sys.bt-busy ? "正在切换蓝牙…" : (Sys.bt-on ? "可扫描、配对与连接设备" : "打开后可扫描附近设备");
+                font-size: 8.5px;
+                color: Sys.bt-busy ? Theme.warning : Theme.muted;
+                font-family: Theme.font-body;
+                vertical-alignment: TextVerticalAlignment.center;
+                overflow: elide;
+            }
+            Toggle {
+                x: parent.width - 70px;
+                y: 28px;
+                checked: Sys.bt-on;
+                enabled: !Sys.bt-busy && !Sys.bt-scanning && Sys.bt-busy-addr == "";
+                toggled => {
+                    Ui.set-bluetooth(!Sys.bt-on);
+                }
+            }
+        }
+
+        MiniBtn {
+            x: 0px;
+            y: 136px;
+            width: 154px;
+            height: 40px;
+            label: Sys.bt-scanning ? "扫描中…" : "扫描设备";
+            strong: true;
+            enabled: Sys.bt-on && !Sys.bt-scanning && Sys.bt-busy-addr == "" && !Sys.bt-busy;
+            pick => {
+                SettingsApp.bt-scan();
+            }
+        }
+        MiniBtn {
+            x: 162px;
+            y: 136px;
+            width: 92px;
+            height: 40px;
+            label: "刷新";
+            enabled: !Sys.bt-scanning && Sys.bt-busy-addr == "" && !Sys.bt-busy;
+            pick => {
+                SettingsApp.bt-refresh();
+            }
+        }
+        Text {
+            x: 266px;
+            y: 136px;
+            width: 242px;
+            height: 40px;
+            text: Sys.bt-error != ""
+                ? Sys.bt-error
+                : (Sys.bt-note != ""
+                    ? Sys.bt-note
+                    : (Sys.bt-scanning ? "正在扫描附近设备（约 8 秒）…" : "点设备右侧按钮配对 / 连接"));
+            font-size: 8.5px;
+            color: Sys.bt-error != "" ? Theme.error : (Sys.bt-scanning ? Theme.warning : Theme.muted);
+            font-family: Theme.font-body;
+            wrap: word-wrap;
+            vertical-alignment: TextVerticalAlignment.center;
+            overflow: elide;
+        }
+
+        ListView {
+            x: 0px;
+            y: 190px;
+            width: 508px;
+            height: 840px;
+            vertical-scrollbar-policy: ScrollBarPolicy.always-off;
+            for d in Sys.bt-devices : BtRow {
+                address: d.address;
+                dev-name: d.name;
+                paired: d.paired;
+                connected: d.connected;
+                rssi-str: d.rssi-str;
+                busy: Sys.bt-busy-addr == d.address;
+                disabled: Sys.bt-scanning || Sys.bt-busy || !Sys.bt-on;
+                pair-dev => {
+                    SettingsApp.bt-pair(d.address);
+                }
+                connect-dev => {
+                    SettingsApp.bt-connect(d.address);
+                }
+                disconnect-dev => {
+                    SettingsApp.bt-disconnect(d.address);
+                }
+                remove-dev => {
+                    SettingsApp.ask-remove-bt(d.address, d.name);
+                }
+            }
+        }
+        if Sys.bt-devices.length == 0 : Text {
+            x: 0px;
+            y: 420px;
+            width: 508px;
+            height: 40px;
+            text: Sys.bt-on
+                ? (Sys.bt-scanning ? "正在扫描附近蓝牙设备…" : "暂无已知设备，点「扫描设备」查找附近设备")
+                : "蓝牙已关闭，打开开关后可扫描附近设备";
+            font-size: 10px;
+            color: Theme.muted;
+            font-family: Theme.font-body;
+            horizontal-alignment: TextHorizontalAlignment.center;
+            vertical-alignment: TextVerticalAlignment.center;
+            wrap: word-wrap;
+        }
+    }
+
+    // ═══════════ 6 GPS ═══════════
+    if SettingsApp.page == 6 : Rectangle {
+        x: 16px;
+        y: 112px;
+        width: 508px;
+        height: 1038px;
+        background: transparent;
+
+        SheetHead {
+            x: 0px;
+            y: 0px;
+            width: 508px;
+            title: "定位开关";
+            meta: Sys.gps-on ? (Sys.gps-fix == "" ? "已开启" : Sys.gps-fix) : "已关闭";
+            meta-tint: Sys.gps-on ? Theme.success : Theme.muted;
+        }
+        Rectangle {
+            x: 0px;
+            y: 32px;
+            width: 508px;
+            height: 88px;
+            border-radius: 4px;
+            background: Theme.card;
+            border-width: 1px;
+            border-color: Theme.border;
+
+            Text {
+                x: 16px;
+                y: 14px;
+                width: parent.width - 100px;
+                height: 24px;
+                text: "GPS 定位";
+                font-size: 14px;
+                font-weight: 700;
+                color: Theme.emphasis;
+                font-family: Theme.font-body;
+                vertical-alignment: TextVerticalAlignment.center;
+            }
+            Text {
+                x: 16px;
+                y: 42px;
+                width: parent.width - 100px;
+                height: 34px;
+                text: Sys.gps-busy ? "正在切换 GPS 栈（约 2 秒）…" : "perseus-gps · lhd / glgps / gpsd";
+                font-size: 9px;
+                color: Sys.gps-busy ? Theme.warning : Theme.muted;
+                font-family: Theme.font-body;
+                vertical-alignment: TextVerticalAlignment.center;
+                overflow: elide;
+            }
+            Toggle {
+                x: parent.width - 70px;
+                y: 28px;
+                checked: Sys.gps-on;
+                enabled: !Sys.gps-busy;
+                toggled => {
+                    Ui.set-gps(!Sys.gps-on);
+                }
+            }
+        }
+        Text {
+            x: 0px;
+            y: 132px;
+            width: 508px;
+            height: 22px;
+            text: Sys.gps-error != "" ? Sys.gps-error : "开启后初始化 GNSS 栈并读取 gpsd TPV；关闭会取消开机自启";
+            font-size: 8.5px;
+            color: Sys.gps-error != "" ? Theme.error : Theme.muted;
+            font-family: Theme.font-body;
+            overflow: elide;
+        }
+
+        SheetHead {
+            x: 0px;
+            y: 176px;
+            width: 508px;
+            title: "定位状态";
+            meta: Sys.gps-updated;
+        }
+        KeyRow {
+            x: 0px;
+            y: 206px;
+            width: 508px;
+            height: 34px;
+            k: "定位状态";
+            v: Sys.gps-on ? (Sys.gps-fix == "" ? "已开启 · 搜星中" : Sys.gps-fix) : "已关闭";
+        }
+        KeyRow { x: 0px; y: 240px; width: 508px; height: 34px; k: "服务状态"; v: Sys.gps-service; }
+        KeyRow { x: 0px; y: 274px; width: 508px; height: 34px; k: "纬度"; v: Sys.gps-lat; }
+        KeyRow { x: 0px; y: 308px; width: 508px; height: 34px; k: "经度"; v: Sys.gps-lon; }
+        KeyRow { x: 0px; y: 342px; width: 508px; height: 34px; k: "海拔"; v: Sys.gps-alt; }
+        KeyRow { x: 0px; y: 376px; width: 508px; height: 34px; k: "精度"; v: Sys.gps-acc; }
+        KeyRow { x: 0px; y: 410px; width: 508px; height: 34px; k: "速度"; v: Sys.gps-speed; }
+
+        Text {
+            x: 0px;
+            y: 470px;
+            width: 508px;
+            height: 40px;
+            text: "仅在本页打开时每 2 秒刷新 /api/network/gps；离开本页或熄屏立即停止轮询。";
+            font-size: 8.5px;
+            color: Theme.muted;
+            font-family: Theme.font-body;
+            wrap: word-wrap;
+        }
+    }
+
+    // ═══════════ 全局确认层 ═══════════
+    if SettingsApp.flip-confirm : ConfirmDialog {
+        title: "切换屏幕反转？";
+        body: Ui.flip
+            ? "将恢复为正常方向（0°）。面板会退出并按新方向重启，约 5 秒后恢复显示；期间屏幕短暂中断。"
+            : "将翻转 180°，触摸坐标会同步翻转。面板会退出并重启，约 5 秒后恢复显示；期间屏幕短暂中断。";
+        confirm-label: "确认切换";
+        tint: Theme.warning;
+        cancel => {
+            SettingsApp.cancel-flip();
+        }
+        confirm => {
+            SettingsApp.confirm-flip();
+        }
+    }
+    if SettingsApp.bt-confirm : ConfirmDialog {
+        title: "忘记蓝牙设备？";
+        body: "将移除「" + SettingsApp.bt-confirm-name + "」（" + SettingsApp.bt-confirm-addr
+            + "）的配对信息；之后需要重新扫描并配对。";
+        confirm-label: "忘记设备";
+        tint: Theme.error;
+        cancel => {
+            SettingsApp.cancel-remove-bt();
+        }
+        confirm => {
+            SettingsApp.confirm-remove-bt();
+        }
+    }
+}

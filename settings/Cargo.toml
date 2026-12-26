@@ -6,6 +6,11 @@ description = "device-monitor 的 SQLite settings 表：运行时设置与少量
 
 [dependencies]
 rusqlite = { version = "0.40", features = ["bundled"] }
+thiserror = "2"
+tracing = "0.1"
+
+[lints]
+workspace = true
 
 [[bin]]
 name = "device-monitor-config"

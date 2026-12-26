@@ -374,7 +374,7 @@ export component VpnOverlay inherits Rectangle {
         Text {
             x: root.pad;
             y: root.list-head-y;
-            width: parent.width - root.pad * 2 - 112px;
+            width: parent.width - root.pad * 2 - 200px;
             height: 26px;
             text: Vpn.mode == "direct" ? "直连模式" : ("节点组 · " + Vpn.group);
             font-size: 9px;
@@ -382,6 +382,42 @@ export component VpnOverlay inherits Rectangle {
             font-family: Theme.font-body;
             overflow: elide;
             vertical-alignment: TextVerticalAlignment.center;
+        }
+        // 更新订阅：后台 worker 执行，最长约 1 分钟；期间按钮切「更新中…」
+        Rectangle {
+            x: parent.width - root.pad - 190px;
+            y: root.list-head-y - 2px;
+            width: 86px;
+            height: 26px;
+            border-radius: 3px;
+            background: Vpn.updating ? Theme.track : transparent;
+            border-width: 1px;
+            border-color: Vpn.updating ? Theme.warning.with-alpha(0.55) : Theme.border;
+            Text {
+                x: 0px;
+                y: Theme.text-nudge;
+                width: 100%;
+                height: 100%;
+                text: Vpn.updating ? "更新中…" : "更新订阅";
+                font-size: 9px;
+                font-weight: 700;
+                color: Vpn.updating ? Theme.warning : Theme.fg;
+                font-family: Theme.font-body;
+                horizontal-alignment: TextHorizontalAlignment.center;
+                vertical-alignment: TextVerticalAlignment.center;
+                overflow: elide;
+            }
+            up-ta := TouchArea {
+                enabled: !Vpn.busy && !Vpn.testing && !Vpn.updating && !Vpn.loading;
+                clicked => {
+                    Vpn.update-subscription();
+                }
+            }
+            opacity: up-ta.pressed ? 0.65 : 1.0;
+            animate opacity {
+                duration: 140ms;
+                easing: ease-out;
+            }
         }
         // 测试延迟：mihomo 并发测整个策略组，结果回填并重排
         if Vpn.mode != "direct" && Vpn.group != "" : Rectangle {
@@ -506,9 +542,15 @@ export component VpnOverlay inherits Rectangle {
             height: root.foot-h - 12px;
             text: Vpn.busy
                 ? "正在切换，请稍候…"
-                : (Vpn.testing ? "正在测试延迟，约 3–5 秒…" : "点节点立即切换 · 点空白处关闭");
+                : (Vpn.testing
+                    ? "正在测试延迟，约 3–5 秒…"
+                    : (Vpn.updating
+                        ? "正在更新订阅，最长约 1 分钟…"
+                        : (Vpn.update-msg != "" ? Vpn.update-msg : "点节点立即切换 · 点空白处关闭")));
             font-size: 8.5px;
-            color: (Vpn.busy || Vpn.testing) ? Theme.warning : Theme.muted;
+            color: (Vpn.busy || Vpn.testing || Vpn.updating)
+                ? Theme.warning
+                : (Vpn.update-msg != "" ? Theme.info : Theme.muted);
             font-family: Theme.font-body;
             overflow: elide;
             vertical-alignment: TextVerticalAlignment.center;

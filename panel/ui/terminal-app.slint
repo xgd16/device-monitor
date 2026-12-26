@@ -1,0 +1,360 @@
+// 终端 App（抽屉里的第二个 App）：全屏本机终端。
+//
+// 几何常量与 panel/src/terminal.rs 保持一致：
+//   · 终端网格列数由 Slint 实测 cell-w 动态计算（floor((540-16)/cell-w)，约 67 列），
+//     通过 Terminal.viewport-cols(cols) 上报 Rust 同步解析器/PtySize，避免不同字宽下右侧裁列；
+//     左对齐 8px 内边距；键盘展开 45 行 / 收起 72 行；行高 15px、字号 12px。
+//   · 顶栏 84px；画布 top pad 6px：键盘展开时画布高 681px（84+681=765），
+//     键盘区高 405px（公共 Keyboard 组件：顶排控制键 + 4 行主键 + 底排快捷键）；键盘收起时画布高 1086px 到屏幕底部。
+//   · 终端配色固定深色（xterm 经典配色），不随浅色主题切换，保证 ANSI 颜色准确。
+// 渲染：Rust 侧把字符网格合并为 TermSpan（同色连续文本段），这里只画 span + 光标，
+// 不逐格建控件；光标常亮不闪烁（无常驻动画）。
+import { Theme } from "theme.slint";
+import { Terminal } from "data.slint";
+import { Keyboard } from "keyboard.slint";
+
+// 深色终端表面配色（局部常量）
+component TerminalCanvas inherits Rectangle {
+    background: #1E1E1E;
+    clip: true;
+
+    measure := Text {
+        x: 0px;
+        y: 0px;
+        text: "0000000000";
+        font-size: 12px;
+        font-family: Theme.font-mono;
+        font-weight: 400;
+        opacity: 0;
+    }
+    property <length> cell-w: measure.preferred-width / 10.0;
+    property <length> line-h: 15px;
+    property <length> pad-y: 6px;
+    // 左对齐 8px：此前按居中布局会在左侧留下约 25px 空白（看起来像一行空列）
+    property <length> pad-x: 8px;
+    // 按实测字宽算满屏可容纳列数（左右各留 8px）；打开终端时上报给 Rust 同步 PTY cols。
+    // 字宽随设备字体/字号而定，写死列数在 Noto Sans Mono CJK 下会右侧裁掉 3~4 列。
+    property <int> fit-cols: Math.max(20, Math.floor((root.width - root.pad-x * 2) / root.cell-w));
+    property <bool> term-open: Terminal.visible;
+    changed term-open => {
+        if (self.term-open) {
+            Terminal.viewport-cols(self.fit-cols);
+        }
+    }
+
+    // ── 文本段 ──
+    for s in Terminal.runs : Rectangle {
+        x: root.pad-x + s.col * root.cell-w;
+        y: root.pad-y + s.row * root.line-h;
+        width: s.width * root.cell-w;
+        height: root.line-h;
+        background: s.bg;
+        Text {
+            x: 0px;
+            y: 0px;
+            width: parent.width;
+            height: parent.height;
+            text: s.text;
+            font-size: 12px;
+            font-family: Theme.font-mono;
+            font-weight: s.bold ? 700 : 400;
+            color: s.fg;
+            vertical-alignment: TextVerticalAlignment.center;
+            horizontal-alignment: TextHorizontalAlignment.left;
+        }
+        if s.underline : Rectangle {
+            x: 0px;
+            y: parent.height - 2px;
+            width: 100%;
+            height: 1px;
+            background: s.fg;
+        }
+    }
+
+    // ── 光标（常亮块，不闪烁）──
+    if Terminal.cursor-visible && Terminal.cursor-row >= 0 : Rectangle {
+        x: root.pad-x + Terminal.cursor-col * root.cell-w;
+        y: root.pad-y + Terminal.cursor-row * root.line-h;
+        width: root.cell-w;
+        height: root.line-h;
+        background: #D4D4D4.with-alpha(0.22);
+        border-width: 1px;
+        border-color: #D4D4D4;
+    }
+
+    // ── 触摸滚屏：向下拖看历史，向上拖回到底部 ──
+    TouchArea {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        property <length> start-y: 0px;
+        property <int> last-lines: 0;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) {
+                start-y = self.mouse-y;
+                last-lines = 0;
+            } else if (e.kind == PointerEventKind.move && self.pressed) {
+                let lines = Math.round((self.mouse-y - start-y) / 15px);
+                if (lines != last-lines) {
+                    Terminal.scroll(lines - last-lines);
+                    last-lines = lines;
+                }
+            } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+                last-lines = 0;
+            }
+        }
+    }
+
+    // 回到底部（离开底部时出现；有出新输出时提示）
+    if Terminal.scrolled : Rectangle {
+        x: parent.width - 12px - 150px;
+        y: parent.height - 48px;
+        width: 150px;
+        height: 36px;
+        border-radius: 4px;
+        background: #232A32;
+        border-width: 1px;
+        border-color: #4FB8E8;
+        Text {
+            x: 0px;
+            y: Theme.text-nudge;
+            width: 100%;
+            height: 100%;
+            text: Terminal.new-output ? "新输出 ↓ 回到底部" : "回到底部 ↓";
+            font-size: 9.5px;
+            font-weight: 600;
+            color: #DCEBFA;
+            font-family: Theme.font-body;
+            horizontal-alignment: TextHorizontalAlignment.center;
+            vertical-alignment: TextVerticalAlignment.center;
+            overflow: elide;
+        }
+        TouchArea {
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 100%;
+            clicked => {
+                Terminal.scroll-bottom();
+            }
+        }
+    }
+    if Terminal.scrolled : Text {
+        x: 12px;
+        y: parent.height - 44px;
+        width: 190px;
+        height: 28px;
+        text: Terminal.scroll-info;
+        font-size: 8.5px;
+        color: #8B949E;
+        font-family: Theme.font-body;
+        vertical-alignment: TextVerticalAlignment.center;
+        overflow: elide;
+    }
+
+    // 启动中 / 启动失败提示
+    if Terminal.status == "starting" : Text {
+        x: 20px;
+        y: (parent.height - self.height) / 2;
+        width: parent.width - 40px;
+        height: 30px;
+        text: "正在启动 root shell…";
+        font-size: 11px;
+        color: #8B949E;
+        font-family: Theme.font-mono;
+        horizontal-alignment: TextHorizontalAlignment.center;
+        vertical-alignment: TextVerticalAlignment.center;
+    }
+    if Terminal.status == "error" : Text {
+        x: 30px;
+        y: (parent.height - self.height) / 2 - 16px;
+        width: parent.width - 60px;
+        height: 100px;
+        text: Terminal.error == "" ? "终端启动失败" : Terminal.error;
+        font-size: 10.5px;
+        color: #FF6B6B;
+        font-family: Theme.font-body;
+        horizontal-alignment: TextHorizontalAlignment.center;
+        vertical-alignment: TextVerticalAlignment.center;
+        wrap: word-wrap;
+    }
+}
+
+component TermBtn inherits Rectangle {
+    in property <string> label;
+    in property <bool> accent: false;
+    in property <bool> enabled: true;
+    callback pick();
+
+    height: 44px;
+    border-radius: 4px;
+    background: root.accent ? #1F3A4A : #1B2026;
+    border-width: 1px;
+    border-color: root.accent ? #4FB8E8 : #343C46;
+    Text {
+        x: 2px;
+        y: Theme.text-nudge;
+        width: parent.width - 4px;
+        height: 100%;
+        text: root.label;
+        font-size: 9.5px;
+        font-weight: 700;
+        color: root.enabled ? #E6EDF3 : #6E7781;
+        font-family: Theme.font-body;
+        horizontal-alignment: TextHorizontalAlignment.center;
+        vertical-alignment: TextVerticalAlignment.center;
+        overflow: elide;
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        clicked => {
+            root.pick();
+        }
+    }
+    opacity: root.enabled ? (ta.pressed ? 0.7 : 1.0) : 0.4;
+    animate opacity {
+        duration: 120ms;
+        easing: ease-out;
+    }
+}
+
+export component TerminalAppView inherits Rectangle {
+    in property <float> presence: 1.0;
+
+    width: 100%;
+    height: 100%;
+    background: #0F1216;
+    opacity: root.presence;
+
+    property <color> status-color: Terminal.status == "running" ? #45D08A
+        : (Terminal.status == "starting" ? #F5B440
+        : (Terminal.status == "error" ? #FF6B6B : #8B949E));
+
+    // ── 顶栏（84px）──
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 84px;
+        background: #15191F;
+    }
+    Rectangle {
+        x: 0px;
+        y: 83px;
+        width: 100%;
+        height: 1px;
+        background: #2A3036;
+    }
+    back-ta := TouchArea {
+        x: 16px;
+        y: 18px;
+        width: 46px;
+        height: 46px;
+        clicked => {
+            Terminal.close();
+        }
+    }
+    Rectangle {
+        x: 16px;
+        y: 18px;
+        width: 46px;
+        height: 46px;
+        border-radius: 4px;
+        background: #1B2026;
+        border-width: 1px;
+        border-color: back-ta.pressed ? #4FB8E8 : #343C46;
+        Text {
+            x: 0px;
+            y: Theme.text-nudge;
+            width: 100%;
+            height: 100%;
+            text: "‹";
+            font-size: 28px;
+            color: #E6EDF3;
+            horizontal-alignment: TextHorizontalAlignment.center;
+            vertical-alignment: TextVerticalAlignment.center;
+        }
+    }
+    Text {
+        x: 78px;
+        y: 14px;
+        width: 80px;
+        height: 30px;
+        text: "终端";
+        font-size: 20px;
+        font-weight: 700;
+        color: #E6EDF3;
+        font-family: Theme.font-body;
+        vertical-alignment: TextVerticalAlignment.center;
+    }
+    Text {
+        x: 78px;
+        y: 44px;
+        width: 230px;
+        height: 18px;
+        text: "ROOT · LOCAL PTY · /BIN/BASH";
+        font-size: 8px;
+        letter-spacing: 0.8px;
+        color: #7D8590;
+        font-family: Theme.font-mono;
+        vertical-alignment: TextVerticalAlignment.center;
+        overflow: elide;
+    }
+    Rectangle {
+        x: 318px;
+        y: 38px;
+        width: 8px;
+        height: 8px;
+        border-radius: 4px;
+        background: root.status-color;
+    }
+    Text {
+        x: 332px;
+        y: 20px;
+        width: 104px;
+        height: 44px;
+        text: Terminal.status-text;
+        font-size: 9px;
+        color: root.status-color;
+        font-family: Theme.font-body;
+        vertical-alignment: TextVerticalAlignment.center;
+        overflow: elide;
+    }
+    if Terminal.status == "exited" || Terminal.status == "error" : TermBtn {
+        x: 438px;
+        y: 20px;
+        width: 86px;
+        label: "重新打开";
+        accent: true;
+        pick => {
+            Terminal.reconnect();
+        }
+    }
+    if !(Terminal.status == "exited" || Terminal.status == "error") : TermBtn {
+        x: 438px;
+        y: 20px;
+        width: 86px;
+        label: Terminal.kb-open ? "收起键盘" : "键盘";
+        pick => {
+            Terminal.toggle-kb();
+        }
+    }
+
+    // ── 终端画布 ──
+    TerminalCanvas {
+        x: 0px;
+        y: 84px;
+        width: 100%;
+        height: Terminal.kb-open ? 681px : 1086px;
+    }
+
+    // ── 公共自绘键盘（405px，键盘展开时显示；布局/交互见 keyboard.rs + keyboard.slint）──
+    if Terminal.kb-open : Keyboard {
+        x: 0px;
+        y: 765px;
+        width: 540px;
+        height: 405px;
+        enabled: Terminal.status == "running";
+    }
+}

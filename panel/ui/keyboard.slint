@@ -1,0 +1,134 @@
+// 公共自绘键盘渲染层（终端 / WiFi 密码框 / 后续其它输入共用）。
+//
+// 所有布局、命中、长按弹层、连发、修饰键/层状态都在 panel/src/keyboard.rs，
+// 这里只做数据驱动渲染 + 原始指针坐标回传：
+//   · Keypad.keys：当前层的每个按键（坐标/尺寸为相对本组件左上角的逻辑像素）
+//   · Keypad.popup-*：长按候选弹层（手指滑到候选项上高亮，松手提交）
+//   · Keypad.pressed-uid：当前按下的按键 uid，用于按下高亮
+// 终端变体（variant=0）固定深色 monospace；密码变体（variant=1）跟随 Theme。
+import { Theme } from "theme.slint";
+import { Keypad } from "data.slint";
+
+export component Keyboard inherits Rectangle {
+    in property <bool> enabled: true;
+
+    width: 100%;
+    height: 100%;
+    background: Keypad.variant == 0 ? #15191F : transparent;
+
+    // 终端键盘顶部发丝分隔线
+    if Keypad.variant == 0 : Rectangle {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 1px;
+        background: #2A3036;
+    }
+
+    // ── 按键 ──
+    for k in Keypad.keys : Rectangle {
+        x: k.x * 1px;
+        y: k.y * 1px;
+        width: k.w * 1px;
+        height: k.h * 1px;
+        border-radius: 4px;
+        // 终端：深色三态；密码：主题卡面 + accent 强调/激活态
+        background: Keypad.variant == 0
+            ? (k.active
+                ? (Keypad.pressed-uid == k.uid ? #1B3443 : #234357)
+                : (Keypad.pressed-uid == k.uid
+                    ? #10151A
+                    : (k.kind != 0 ? #252C35 : #1B2026)))
+            : ((k.active || k.kind == 2)
+                ? Theme.accent.with-alpha(Keypad.pressed-uid == k.uid ? 0.28 : 0.16)
+                : (Keypad.pressed-uid == k.uid ? Theme.border : Theme.card-alt));
+        border-width: 1px;
+        border-color: Keypad.variant == 0
+            ? (k.active ? #4FB8E8 : #343C46)
+            : ((k.active || k.kind == 2)
+                ? Theme.accent.with-alpha(0.6)
+                : Theme.border);
+        Text {
+            x: 2px;
+            y: Theme.text-nudge;
+            width: parent.width - 4px;
+            height: 100%;
+            text: k.label;
+            font-size: Keypad.variant == 0
+                ? (k.kind == 0 ? 14px : 10px)
+                : (k.kind == 2 ? 14px : 15px);
+            font-weight: Keypad.variant == 0 ? 600 : ((k.active || k.kind == 2) ? 700 : 500);
+            font-family: Keypad.variant == 0 ? Theme.font-mono : Theme.font-body;
+            color: Keypad.variant == 0
+                ? (k.active ? #E6F6FF : #D8DEE4)
+                : ((k.active || k.kind == 2) ? Theme.accent : Theme.fg);
+            horizontal-alignment: TextHorizontalAlignment.center;
+            vertical-alignment: TextVerticalAlignment.center;
+            overflow: elide;
+        }
+    }
+
+    // ── 长按候选弹层（画在按键上层；可溢出本组件到上一行/画布上）──
+    if Keypad.popup-visible : Rectangle {
+        x: Keypad.popup-x * 1px;
+        y: Keypad.popup-y * 1px;
+        width: Keypad.popup-w * 1px;
+        height: Keypad.popup-h * 1px;
+        border-radius: 6px;
+        background: Keypad.variant == 0 ? #232A32 : Theme.card;
+        border-width: 1px;
+        border-color: Keypad.variant == 0 ? #4FB8E8 : Theme.accent;
+        for item in Keypad.popup-items : Rectangle {
+            x: item.x * 1px;
+            y: 4px;
+            width: item.w * 1px;
+            height: parent.height - 8px;
+            border-radius: 4px;
+            background: item.active
+                ? (Keypad.variant == 0 ? #2E5A74 : Theme.accent.with-alpha(0.22))
+                : transparent;
+            Text {
+                x: 0px;
+                y: Theme.text-nudge;
+                width: 100%;
+                height: 100%;
+                text: item.text;
+                font-size: Keypad.variant == 0 ? 15px : 16px;
+                font-weight: 600;
+                font-family: Keypad.variant == 0 ? Theme.font-mono : Theme.font-body;
+                color: Keypad.variant == 0 ? #E6F6FF : (item.active ? Theme.accent : Theme.fg);
+                horizontal-alignment: TextHorizontalAlignment.center;
+                vertical-alignment: TextVerticalAlignment.center;
+            }
+        }
+    }
+
+    // 不可用状态（终端 shell 未运行 / WiFi 正在连接）：压暗并禁用输入
+    if !root.enabled : Rectangle {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        background: Keypad.variant == 0 ? #0F1216.with-alpha(0.45) : Theme.card.with-alpha(0.50);
+    }
+
+    // ── 统一指针层：整块键盘一个 TouchArea，按下/移动/抬起/取消全部交给 Rust ──
+    TouchArea {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        enabled: root.enabled;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) {
+                Keypad.pointer-down(self.mouse-x / 1px, self.mouse-y / 1px);
+            } else if (e.kind == PointerEventKind.move && self.pressed) {
+                Keypad.pointer-move(self.mouse-x / 1px, self.mouse-y / 1px);
+            } else if (e.kind == PointerEventKind.up) {
+                Keypad.pointer-up(self.mouse-x / 1px, self.mouse-y / 1px);
+            } else if (e.kind == PointerEventKind.cancel) {
+                Keypad.pointer-cancel();
+            }
+        }
+    }
+}

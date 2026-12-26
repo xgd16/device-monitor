@@ -84,6 +84,51 @@ export struct WifiRow {
     saved: bool,
 }
 
+// 蓝牙设备行（/api/network/bluetooth）
+export struct BtDevice {
+    address: string,
+    name: string,
+    paired: bool,
+    connected: bool,
+    trusted: bool,
+    rssi: int,
+    rssi-str: string,
+}
+
+// 终端渲染段：Rust 把字符网格合并为同色/同属性的连续文本段
+export struct TermSpan {
+    row: int,
+    col: int,
+    width: int,
+    text: string,
+    fg: color,
+    bg: color,
+    bold: bool,
+    underline: bool,
+}
+
+// 公共键盘按键（Rust keyboard.rs 数据驱动下发，Keyboard 组件只负责渲染）
+export struct KeyCap {
+    uid: int,
+    id: string,
+    label: string,
+    x: float,
+    y: float,
+    w: float,
+    h: float,
+    // 0 普通字符键 / 1 特殊键 / 2 强调/层切换键
+    kind: int,
+    active: bool,
+}
+
+// 长按候选弹层里的一个候选项（x/w 为相对弹层左边的逻辑像素）
+export struct KbPopupItem {
+    text: string,
+    x: float,
+    w: float,
+    active: bool,
+}
+
 // ── 系统监控页数据（GET /api/system/overview + /api/disk + /api/hardware …）──
 export global Sys {
     in-out property <bool> online: false;
@@ -95,7 +140,9 @@ export global Sys {
     in-out property <int> refresh-secs: 5;
     // 设置页「系统」卡（GET /api/system/info，面板启动时拉一次）
     in-out property <string> os-version: "--";
+    in-out property <string> os-name: "--";
     in-out property <string> kernel-version: "--";
+    in-out property <string> os-arch: "--";
     in-out property <string> device-model: "--";
 
     in-out property <float> cpu-usage: 0.0;
@@ -161,6 +208,13 @@ export global Sys {
     in-out property <bool> bt-on: false;
     in-out property <bool> bt-busy: false;
     in-out property <string> bt-error: "";
+    // 设置 App → 蓝牙子页：适配器信息 + 已知设备列表 + 扫描/操作状态
+    in-out property <string> bt-address: "";
+    in-out property <string> bt-name: "";
+    in-out property <bool> bt-scanning: false;
+    in-out property <string> bt-busy-addr: "";
+    in-out property <string> bt-note: "";
+    in-out property <[BtDevice]> bt-devices: [];
     // GPS 开关（设置页「电源与连接」）：perseus-gps 栈（lhd → glgps → gpsd）。
     // gps-fix 是 Rust 由 gpsd TPV mode 生成的短文案：搜星中 / 2D 定位 / 3D 定位。
     // gps-busy 防重复提交，gps-error 显示在卡片脚注（优先于蓝牙错误与配置提示）。
@@ -168,6 +222,14 @@ export global Sys {
     in-out property <bool> gps-busy: false;
     in-out property <string> gps-fix: "";
     in-out property <string> gps-error: "";
+    // GPS 子页详情（gpsd TPV）
+    in-out property <string> gps-service: "--";
+    in-out property <string> gps-lat: "--";
+    in-out property <string> gps-lon: "--";
+    in-out property <string> gps-alt: "--";
+    in-out property <string> gps-acc: "--";
+    in-out property <string> gps-speed: "--";
+    in-out property <string> gps-updated: "";
     in-out property <string> rx: "0 B/s";
     in-out property <string> tx: "0 B/s";
     in-out property <bool> vpn-ok: false;
@@ -288,7 +350,7 @@ export global Clk {
 // ── 面板壳状态：页面切换 / 熄屏感知 / 屏幕反转 / 设置 ──
 export global Ui {
     in-out property <int> page: 0;
-    in-out property <int> page-count: 4;
+    in-out property <int> page-count: 3;
     in-out property <bool> screen-on: true;
     // 屏幕反转：竖屏上再翻 180°（settings 表 display.flip，切换 = 重启面板）
     in-out property <bool> flip: false;
@@ -346,6 +408,127 @@ export global Ui {
     callback set-gps(bool);
 }
 
+// ── 公共自绘键盘（终端 / WiFi 密码框 / 后续其它输入共用）──
+// 布局、命中、长按弹层、连发、修饰键/层状态全部在 panel/src/keyboard.rs；
+// Keyboard 组件只渲染 Keypad.keys / Keypad.popup-* 并把原始指针坐标回传给 Rust。
+export global Keypad {
+    in-out property <[KeyCap]> keys: [];
+    // 0 = terminal（深色 monospace 布局）/ 1 = password（跟随 Theme 的密码键盘）
+    in-out property <int> variant: 0;
+    // 当前按下的按键 uid（-1 = 无）；用于按下高亮
+    in-out property <int> pressed-uid: -1;
+    // 长按候选弹层
+    in-out property <bool> popup-visible: false;
+    in-out property <float> popup-x: 0;
+    in-out property <float> popup-y: 0;
+    in-out property <float> popup-w: 0;
+    in-out property <float> popup-h: 0;
+    in-out property <[KbPopupItem]> popup-items: [];
+    // 指针坐标均为相对 Keyboard 组件左上角的逻辑像素
+    callback pointer-down(float, float);
+    callback pointer-move(float, float);
+    callback pointer-up(float, float);
+    callback pointer-cancel();
+}
+
+// ── 终端 App（抽屉里的第二个 App）：面板进程内直接开本机 PTY，不经过服务端 ──
+export global Terminal {
+    in-out property <bool> visible: false;
+    // idle / starting / running / exited / error
+    in-out property <string> status: "idle";
+    in-out property <string> status-text: "未启动";
+    in-out property <string> error: "";
+    in-out property <[TermSpan]> runs: [];
+    in-out property <int> cursor-row: -1;
+    in-out property <int> cursor-col: -1;
+    in-out property <bool> cursor-visible: false;
+    // 终端网格尺寸由 Rust 与解析器/PtySize 保持一致（列数由 Slint 实测字宽动态上报，45/72 行）
+    in-out property <int> cols: 64;
+    in-out property <int> rows: 45;
+    // 键盘展开/收起（键盘内容由公共 Keypad / Keyboard 组件负责）
+    in-out property <bool> kb-open: true;
+    // 回滚历史查看
+    in-out property <bool> scrolled: false;
+    in-out property <bool> new-output: false;
+    in-out property <string> scroll-info: "";
+
+    callback open();
+    callback close();
+    callback reconnect();
+    callback toggle-kb();
+    callback scroll(int);
+    callback scroll-bottom();
+    // 物理键盘（Slint key-pressed）转给终端：text、ctrl、alt
+    callback hardware-key(string, bool, bool);
+    // Slint 实测等宽字符宽度后上报可容纳列数（按左右 8px 内边距计算），Rust 用来同步解析器/PtySize
+    callback viewport-cols(int);
+}
+
+// ── 设置 App（抽屉里的第一个 App）──
+// 页面编号：0 首页 / 1 显示与外观 / 2 网络与连接 / 3 系统 / 4 电源 / 5 蓝牙 / 6 GPS
+export global SettingsApp {
+    in-out property <bool> visible: false;
+    in-out property <int> page: 0;
+    // 屏幕反转二次确认
+    in-out property <bool> flip-confirm: false;
+    // 系统采集间隔
+    in-out property <bool> refresh-busy: false;
+    in-out property <string> refresh-error: "";
+    // 蓝牙忘记设备二次确认
+    in-out property <bool> bt-confirm: false;
+    in-out property <string> bt-confirm-addr: "";
+    in-out property <string> bt-confirm-name: "";
+
+    callback open();
+    callback close();
+    callback go(int);
+    callback back();
+    callback confirm-flip();
+    callback cancel-flip();
+    callback set-refresh(int);
+    callback bt-refresh();
+    callback bt-scan();
+    callback bt-pair(string);
+    callback bt-connect(string);
+    callback bt-disconnect(string);
+    callback ask-remove-bt(string, string);
+    callback cancel-remove-bt();
+    callback confirm-remove-bt();
+}
+
+// ── 底部上滑「功能」抽屉（App 宫格，首个 App = 设置）──
+// 后续功能项由 Rust 侧 launcher.rs 通过 apps 模型下发，点击统一走 launch-app(id)。
+export struct LauncherApp {
+    id: string,
+    title: string,
+    subtitle: string,
+    icon: string,
+    tone: string,
+    enabled: bool,
+}
+
+export global Launcher {
+    in-out property <bool> visible: false;
+    in-out property <[LauncherApp]> apps: [];
+    // 功能项点击/启动统一回调，由 Rust launcher.rs 按 id 分发。
+    callback launch-app(string);
+    // 可见性变化通知：Rust 侧用于日志与动画期间挂起后台 UI 更新。
+    callback visibility-changed();
+
+    public function open() {
+        if (!visible) {
+            visible = true;
+            visibility-changed();
+        }
+    }
+    public function close() {
+        if (visible) {
+            visible = false;
+            visibility-changed();
+        }
+    }
+}
+
 
 // ── 代理节点弹窗（点 VPN 行打开；全屏覆盖层）──
 //
@@ -385,6 +568,9 @@ export global Vpn {
     // 副标题右侧统计：72 个可选 / 不走代理
     in-out property <string> status: "";
     in-out property <[VpnNode]> nodes: [];
+    // 更新订阅（POST /api/mihomo/subscription/update）
+    in-out property <bool> updating: false;
+    in-out property <string> update-msg: "";
 
     callback open-vpn();
     callback close-vpn();
@@ -393,6 +579,7 @@ export global Vpn {
     callback set-mode(string);
     // name（控制器原始名）、kind（策略组类型）、leaf（策略组当前叶子）
     callback pick-node(string, string, string);
+    callback update-subscription();
 }
 // ── WiFi 操作页（设置页「WiFi」按钮打开；全屏覆盖层）──
 //
@@ -423,19 +610,23 @@ export global Wifi {
     // 实际显示串：明文或等长圆点（Rust 侧生成，Slint 没有字符串 repeat）
     in-out property <string> pass-display: "";
     in-out property <bool> pass-show: false;
-    // 0 = 字母键盘，1 = 数字/符号键盘
-    in-out property <int> kb-layer: 0;
-    in-out property <bool> kb-shift: false;
+    // 当前连接管理：断开 / 忘记网络（二次确认由页面内覆盖层完成）
+    in-out property <bool> managing: false;
+    in-out property <bool> forget-confirm: false;
+    in-out property <string> current-bssid: "";
+    in-out property <string> current-ip: "";
+    in-out property <string> manage-note: "";
 
     callback open-wifi();
     callback close-wifi();
     callback rescan();
     // ssid, security, saved, in-use
     callback pick(string, string, bool, bool);
-    callback key(string);
-    callback backspace();
-    callback clear-pass();
     callback toggle-show();
     callback submit();
     callback cancel-pass();
+    callback disconnect();
+    callback ask-forget();
+    callback cancel-forget();
+    callback confirm-forget();
 }

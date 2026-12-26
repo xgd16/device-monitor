@@ -235,18 +235,23 @@ pub struct WifiNetwork {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BluetoothInfo {
     pub powered: bool,
+    /// 正在扫描（BlueZ Discovering 状态）
+    pub discovering: bool,
     pub address: String,
     pub name: String,
     pub devices: Vec<BluetoothDevice>,
 }
 
-/// 已配对/连接的蓝牙设备。
+/// 已知/已配对/已连接的蓝牙设备。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BluetoothDevice {
     pub address: String,
     pub name: String,
     pub paired: bool,
     pub connected: bool,
+    pub trusted: bool,
+    /// 最近一次扫描到的信号强度（dBm）；0 = 未知
+    pub rssi: i32,
 }
 
 /// GNSS / GPS 状态（perseus-gps 栈 + gpsd TPV）。

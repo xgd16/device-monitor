@@ -51,6 +51,15 @@
 | 7 天趋势 | 508×40 |
 | 日出弧线 | 420×76 |
 
+## 底部上滑功能抽屉
+- 底栏非控件区域向上滑超过 64px 打开；横向翻页与页标/主题按钮点击不受影响。
+- 抽屉高 940px，遮罩 `#000` 72%，`Theme.card-alt` 面板 + 发丝边框 + 顶部居中 56×3 握把；滑入/滑出 300ms ease-out。
+- 点击遮罩或从顶部握把区向下滑超过 64px 关闭；熄屏自动关闭。
+- 内容区为 3 列 App 宫格（可纵向滚动），由 `Launcher.apps` 驱动：第一个 App「设置」，第二个 App「终端」。
+- 设置 App：全屏覆盖，分组首页 + 子页（显示与外观 / 网络与连接 / 系统 / 电源 / 蓝牙 / GPS）；主界面翻页移出设置后为 3 页。
+- 公共自绘键盘（`panel/ui/keyboard.slint` + `panel/src/keyboard.rs`）：终端与 WiFi 密码框共用同一套交互/定时器/轻震实现，Rust 侧数据驱动下发 `Keypad.keys`（`KeyCap` 模型，坐标/尺寸/kind/active），Slint 只渲染并把原始指针坐标回传；整块键盘一个 `TouchArea`，统一处理按下/移动/抬起/取消。支持按下高亮+轻震（`haptic.rs` 12ms / 20%）、滑出取消、长按连发（退格/Delete/方向键 350ms 后 55ms/次并保留修饰键）、长按候选弹层（字母/标点/数字，拖选高亮/松手提交/滑出取消）、Shift 单点一次大写 / 长按大写锁、Ctrl/Alt 粘滞可叠加且用后自动复位、`Fn` 层 F1–F12；两套布局变体：terminal（顶排 Esc/Ctrl/Alt/Tab/←↑↓→/Home/End + 4 行主键 + 底排 PgUp/PgDn/Del/Fn/|/~、反引号、\/_/收起）与 password（主题化 4 行，无终端专用键，含清空）。
+- 终端 App：全屏固定深色终端（列数按实测字宽动态计算（左对齐 8px 内边距），键盘展开 45 行 / 收起 72 行，12px Noto Sans Mono CJK SC、15px 行高）；Rust 侧将字符网格合并为 `TermSpan` 文本段渲染 + 常亮块光标，无光标闪烁；主屏 1000 行历史、触摸滚屏 + 回到底部；终端键盘走公共键盘 `terminal` 变体，`keyboard.rs` 派发语义键给 `terminal::keyboard_key` 按完整 xterm 修饰矩阵编码（Ctrl/Alt+方向键、Home/End/PgUp/PgDn/Delete、Shift+Tab、Ctrl+Space、Alt+Backspace、Alt+字符、F1–F12 等）；画布打开期间暂停后台 UI 更新（`UiGate.paused`），关闭后恢复。WiFi 密码键盘走公共键盘 `password` 变体（取消/连接动作按钮不震动）。
+
 ## 已删除的旧语汇
 `Card`（圆角卡 + 顶部微光）、`Pill`（胶囊标签）、`StatBar`（渐变动画条 + 白色端帽）、
 `TabPill`（胶囊页签）、`Dot`（圆点）随统一布局而移除；页面不再引用它们，

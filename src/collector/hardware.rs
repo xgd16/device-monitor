@@ -868,7 +868,7 @@ fn schedule_suspend() {
         match Command::new("pgrep").args(["-f", "target/release/device-monitor-panel"]).status() {
             Ok(status) if status.success() => {}
             _ => {
-                eprintln!("screen-suspend: 面板进程不存在，跳过 suspend");
+                tracing::info!("screen-suspend: 面板进程不存在，跳过 suspend");
                 return;
             }
         }
@@ -878,12 +878,12 @@ fn schedule_suspend() {
         let started = Instant::now();
         match Command::new("systemctl").args(["suspend", "-i"]).status() {
             Ok(status) if status.success() => {
-                eprintln!("screen-suspend: 已从 suspend 恢复（耗时 {:?}）", started.elapsed());
+                tracing::info!("screen-suspend: 已从 suspend 恢复（耗时 {:?}）", started.elapsed());
             }
             Ok(status) => {
-                eprintln!("screen-suspend: suspend -i 退出 {status}，本次不再重试");
+                tracing::warn!("screen-suspend: suspend -i 退出 {status}，本次不再重试");
             }
-            Err(e) => eprintln!("screen-suspend: 无法执行 systemctl: {e}"),
+            Err(e) => tracing::error!("screen-suspend: 无法执行 systemctl: {e}"),
         }
     });
 }
@@ -919,7 +919,7 @@ pub fn set_screen_power(on: bool) -> Result<(), String> {
     write_sysfs(&format!("{}/bl_power", BACKLIGHT), val)?;
     apply_perf_mode(on);
     if let Err(e) = set_touch_inhibited(!on) {
-        eprintln!("set_screen_power: 触摸屏{}失败: {e}", if on { "恢复" } else { "抑制" });
+        tracing::warn!("set_screen_power: 触摸屏{}失败: {e}", if on { "恢复" } else { "抑制" });
     }
     if on {
         cancel_suspend();
@@ -953,7 +953,7 @@ pub fn start_pattern(pattern: &VibePattern) -> Result<bool, String> {
                     break;
                 }
                 if let Err(e) = run_vibrate(dur) {
-                    eprintln!("vibrate error: {}", e);
+                    tracing::error!("vibrate error: {}", e);
                     break;
                 }
                 thread::sleep(std::time::Duration::from_millis(50));

@@ -23,7 +23,7 @@
 | **进程** | 进程列表、详情查看、发送信号终止进程 |
 | **日志** | 读取系统日志并支持关键字/级别过滤 |
 | **告警** | CPU 高温、内存过高、低电量、电池高温、XTokenHub 离线自动告警并持久化 |
-| **终端** | Web 终端（PTY shell），支持 resize、粘贴、重连 |
+| **终端** | Web 终端（`/ws/terminal`，支持 resize、粘贴、重连）；物理屏终端 App 在面板进程内直接开本机 PTY（root login shell），不经服务端转发 |
 | **文件管理** | 列表/网格（图片缩略图）/搜索/上传/下载/编辑/重命名/多选复制移动删除/压缩解压/文件夹大小扫描（单目录、一键全扫、进度与取消） |
 
 ### 硬件控制
@@ -62,7 +62,7 @@ Web 端提供 **NFC** 页（顶栏导航），调用设备上的 NFC 控制器�
 
 ### 物理屏与按键
 
-- **GPU 物理屏仪表**（唯一显示）：`panel/` crate（Slint 1.18 + Skia Vulkan，直驱 KMS，固定竖屏），四页布局（系统监控 / Token 用量 / 时钟 / 设置；设置页含屏幕反转 / 外观主题 / 屏幕亮度滑块 / WiFi 管理 / 蓝牙开关 / GPS 开关 / 系统信息 / 重启关机），触摸操作（切页 / 滑动 / 底栏主题）。设置页的 **重启 / 关机** 按钮均会先弹二次确认层，确认后经 `POST /api/system/power` 交给 systemd。由 `device-monitor-launcher.sh` 拉起，与 API 服务组合为 `device-monitor.service`；面板异常退出自动重拉。
+- **GPU 物理屏仪表**（唯一显示）：`panel/` crate（Slint 1.18 + Skia Vulkan，直驱 KMS，固定竖屏），横向 3 页布局（系统监控 / Token 用量 / 时钟），底栏上滑抽屉提供 App 宫格：**设置**（显示与外观、WiFi/代理/蓝牙/GPS、系统信息与采集间隔、电源；重启/关机/屏幕反转均二次确认）与**终端**（本机 PTY root login shell、自研 VT 渲染、回滚、公共自绘键盘）。触摸操作（切页 / 滑动 / 底栏主题 / 抽屉）。由 `device-monitor-launcher.sh` 拉起，与 API 服务组合为 `device-monitor.service`；面板异常退出自动重拉。
 - **按键**：电源键单击 = 屏幕熄灭/点亮（熄屏时面板暂停渲染、触摸屏经 `EVIOCGRAB` 独占停用，采集与 WS 继续）；双击 = 切换白光/黄光手电筒。熄屏后自动 suspend 默认关闭，`power.suspend_on_screen_off` 写 `1` 才启用（见「物理屏仪表（GPU 面板）」）
 
 ### 其他
@@ -263,19 +263,33 @@ pnpm dev
 
 ## 物理屏仪表（GPU 面板）
 
-物理屏显示由独立进程 `panel/` 承担（Slint + Skia Vulkan，直驱 KMS，固定竖屏 540×1170），经本机 REST 轮询服务端数据，触摸交互（切页 / 滑动 / 底栏主题）：
+物理屏显示由独立进程 `panel/` 承担（Slint + Skia Vulkan，直驱 KMS，固定竖屏 540×1170），经本机 REST 轮询服务端数据，触摸交互（切页 / 滑动 / 底栏主题 / 底部上滑打开功能抽屉）：
 
-设置页（第 4 页）提供的控制：
+底栏向上滑可拉出「功能抽屉」（`panel/ui/launcher.slint` + `panel/src/launcher.rs`）：3 列 App 宫格，首个 App 为「设置」（`panel/ui/settings-app.slint` + `panel/src/settings_app.rs`），第二个为「终端」（`panel/ui/terminal-app.slint` + `panel/src/terminal.rs` + `terminal_parser.rs`）。设置移入抽屉后，主界面横向翻页为 3 页（系统监控 / Token 用量 / 时钟）。
+
+终端 App 直接在面板进程内用 `portable-pty` 打开本机 PTY（不经过 `/ws/terminal`）：默认启动 root login shell（`/bin/bash -l`，`HOME=/root`），自研 VT 解析器（光标/擦除/滚动区/SGR 16/256/真彩色/主备屏/DECCKM/DEC Special Graphics/OSC 跳过/DSR 响应），`TermSpan` 合段渲染 + 常亮块光标，主屏 1000 行回滚；键盘展开 45 行 / 收起 72 行并发 `TIOCSWINSZ`；列数按实测字宽自适应（左对齐 8px 内边距）；打开期间暂停后台 UI 更新；返回或熄屏结束整个 shell 进程组。
+
+公共自绘键盘（`panel/ui/keyboard.slint` 渲染 + `panel/src/keyboard.rs` 控制器，终端与 WiFi 密码框共用同一套交互）：
+
+- **终端布局**：顶排 `Esc / Ctrl / Alt / Tab / ← / ↑ / ↓ / → / Home / End`；字母层底行 `123 / . / - / 空格 / / / 回车`；利用键盘区底部空白的第二排 ``PgUp / PgDn / Del / Fn / | / ~ / ` / \ / _ / 收起``；三层（字母 / 123 符号 / 扩展符号）+ `Fn` 层 `F1–F12` 与导航；`Fn` 键切换 Fn 层，`收起` 直接收起键盘。
+- **按压行为**：按下立即高亮并触发一次轻震（`panel/src/haptic.rs` 直驱 `spmi_haptics`，`FF_RUMBLE` 12ms / 20%，不 spawn 外部 `vibrate`）；抬手提交，手指滑出按键取消；整块键盘一个指针层统一命中，多指只跟踪第一触点。
+- **长按**：退格 / Delete / 方向键按下即发首键，约 350ms 后每 55ms 连发并保留当时 Ctrl/Alt；字母/标点/数字键约 350ms 弹出候选层（如 q–p 对应 1–0、a–l 对应常用符号），手指滑到候选项高亮、松手提交、滑出取消；Shift 单点一次大写、长按切换大写锁定（`大写锁`）。
+- **修饰键**：Ctrl / Alt 粘滞可叠加、再点取消、使用后自动复位；完整 xterm 组合编码（Ctrl/Alt+方向键 `CSI 1;{m}`、Home/End/PgUp/PgDn/Delete、Shift+Tab=`ESC [ Z`、Ctrl+Space=NUL、Alt+Backspace=`ESC DEL`、Alt+字符=ESC 前缀等）。
+- **WiFi 密码键盘**使用同一公共键盘组件（主题化布局，无终端专用键），同样支持长按数字/符号候选、退格连发、Shift 长按大写锁定、滑出取消与轻震；保留 `清空`，底部「取消 / 连接」动作按钮不触发键盘震动。
+
+设置 App（抽屉 → 设置）提供的控制：
 
 | 控件 | 行为 |
 |------|------|
+| 系统与采集间隔 | 系统信息子页显示系统版本/名称、内核、架构、设备型号、主机名、IPv4、面板版本、运行时长、负载、CPU/内存/磁盘/电池摘要；采集间隔 1/3/5/10s 经 `POST /api/system/refresh` 立即生效并持久化 |
 | 屏幕反转 | 写入 settings 表 `display.flip`（竖屏 0° / 180°），面板退出由启动器按反转状态重拉（约 5 秒黑屏过渡） |
 | 外观主题（深色 / 浅色） | 立即生效，写入 settings 表 `display.theme`（与底栏主题开关同源） |
 | 屏幕亮度滑块 | 下限 2%（防止拖到全黑后触摸找不回），经 `POST /api/hardware/brightness` 写背光节点；滑块拖动期间的密集回调由面板侧工作线程按 50ms 归并后下发，成功后写入 settings 表 `display.brightness`，下次启动补下发 |
 | 系统信息 | 「系统」卡展示系统版本（`/etc/os-release` 的 `PRETTY_NAME`）、内核版本（`/proc/sys/kernel/osrelease`）、设备型号（DT `model`）、面板版本、IPv4、运行时长与采集间隔。静态信息来自 `GET /api/system/info`，面板启动后拉取一次 |
-| WiFi 管理 | 打开全屏 WiFi 操作页：扫描周边网络（SSID / 加密方式 / 频段 / 信号）、点选网络、自绘键盘输入密码后连接。**只有页面打开时**才调用 `GET /api/network/wifi/scan` 触发一次射频扫描（约 3 秒），关闭页面立即作废在途结果；页面内仅「重新扫描」会再次触发。连接成功后刷新当前连接并只更新列表标记，不再额外扫描 |
-| 蓝牙开关 | 「电源与连接」区的蓝牙按钮显示当前状态（已开启 / 已关闭），点击切换。工作线程 `POST /api/network/bluetooth`，期间按钮显示「切换中…」防重复提交；失败时错误显示在卡片脚注。优先 BlueZ `bluetoothctl power`，BlueZ 未接管 hci0 时退回 `hciconfig hci0 down/up` + `rfkill` 软锁。开关状态写入 settings 表 `network.bluetooth_enabled`，开机时由服务恢复（不依赖 `bootmac`/rfkill 的启动顺序） |
-| GPS 开关 | 「电源与连接」区的 GPS 按钮显示开关与定位状态（搜星中 / 2D 定位 / 3D 定位），点击切换。工作线程 `POST /api/network/gps`，服务端执行 `perseus-gps on\|off`（lhd → glgps → gpsd 整套栈）；关闭时同时 `systemctl disable perseus-gps`。状态写入 settings 表 `network.gps_enabled`，开机时由服务恢复：关机前是开就开、是关就关。状态由 `GET /api/network/gps` 回填（gpsd TPV mode），失败错误显示在卡片脚注 |
+| WiFi 管理 | 打开全屏 WiFi 操作页：扫描周边网络（SSID / 加密方式 / 频段 / 信号）、点选网络、公共自绘键盘输入密码后连接（与终端共用同一键盘实现：长按符号/数字候选、退格连发、Shift 长按大写锁、轻震；取消/连接按钮不震动）。**只有页面打开时**才调用 `GET /api/network/wifi/scan` 触发一次射频扫描（约 3 秒），关闭页面立即作废在途结果；页面内仅「重新扫描」会再次触发。连接成功后刷新当前连接并只更新列表标记，不再额外扫描；当前连接显示 BSSID / IP，支持「断开」（`POST /api/network/wifi/disconnect`）与「忘记网络」（`POST /api/network/wifi/forget`，页面内二次确认） |
+| 蓝牙管理 | 蓝牙子页支持开关、适配器名称/地址、扫描附近设备（约 8 秒，带 RSSI）、配对（Just Works，配对成功自动连接）、连接、断开、忘记设备（二次确认）；接口 `GET /api/network/bluetooth/scan`、`POST /api/network/bluetooth/{pair,connect,disconnect,remove}`。开关状态写入 settings 表 `network.bluetooth_enabled`，开机恢复 |
+| GPS 详情 | GPS 子页显示开关、服务状态（gpsd）、定位类型（搜星中 / 2D / 3D）、纬度/经度/海拔/精度/速度；仅子页可见且亮屏时每 2 秒刷新 `GET /api/network/gps`，离开/熄屏停止。切换走 `POST /api/network/gps`，状态写入 `network.gps_enabled` 开机恢复 |
+| 代理节点 | 打开 `VpnOverlay`：模式切换、节点选择与延迟测试，新增「更新订阅」（`POST /api/mihomo/subscription/update`，后台线程最长约 1 分钟） |
 | 重启 / 关机 | 点击只打开确认层，确认后 `POST /api/system/power`（`{ "action": "reboot" \| "poweroff" }`）。服务端延迟 1.5 秒再执行 `systemctl --no-block`，让面板先显示「正在重启/关机…」；失败时确认层保留并显示错误，可重试 |
 
 GPS / 蓝牙开关记忆：每次切换成功写入 settings 表 `network.gps_enabled` / `network.bluetooth_enabled`，`device-monitor` 服务在开机后恢复一次（`/run/device-monitor/wireless-restored` 标记去重；普通 `systemctl restart` 不会把用户后来改过的状态拽回去）。状态文件缺失（升级后首次运行）时，先把当前实际状态固化为基线；之后的关机/重启都按关机前的开关状态还原。
@@ -397,8 +411,15 @@ journalctl -u device-monitor -f      # 面板日志见 panel.log，服务日志�
 | GET | `/api/network/wifi` | WiFi 连接信息 |
 | GET | `/api/network/wifi/scan` | 主动扫描周边 WiFi（`nmcli dev wifi list --rescan yes`，约 3 秒；仅为面板 WiFi 操作页按需调用）。返回 `ssid` / `bssid` / `signal`（0–100 百分比）/ `security` / `secure` / `frequency_mhz` / `channel` / `band` / `in_use` / `saved`，同 SSID 已去重取最强信号，按信号降序 |
 | POST | `/api/network/wifi/connect` | 连接 WiFi，`body: { "ssid": "...", "password": "..." }`；密码留空时优先激活同 SSID 的已保存配置，开放网络可省略密码。最长等待 45 秒（DHCP），失败返回 nmcli 错误文本 |
-| GET | `/api/network/bluetooth` | 蓝牙适配器信息 |
+| POST | `/api/network/wifi/disconnect` | 断开当前 wlan0 的 WiFi 连接（`nmcli connection down`） |
+| POST | `/api/network/wifi/forget` | 忘记网络：删除该 SSID 的所有 NM 配置，`body: { "ssid": "..." }` |
+| GET | `/api/network/bluetooth` | 蓝牙适配器信息（powered/discovering/address/name）与已知设备列表（paired/connected/trusted/rssi） |
 | POST | `/api/network/bluetooth` | 开关蓝牙，`body: { "enabled": true }`。优先 BlueZ `bluetoothctl power on/off`；BlueZ 未接管适配器时退回 `hciconfig hci0 up/down` + `rfkill unblock/block bluetooth`。状态写入 settings 表 `network.bluetooth_enabled`，开机时按上次关机前的状态恢复 |
+| GET | `/api/network/bluetooth/scan` | 扫描附近蓝牙设备约 8 秒，返回最新适配器信息与设备列表（含 RSSI） |
+| POST | `/api/network/bluetooth/pair` | 配对并 trust，`body: { "address": "AA:BB:..." }`（`--agent NoInputNoOutput`，Just Works） |
+| POST | `/api/network/bluetooth/connect` | 连接已配对设备，`body: { "address": "..." }` |
+| POST | `/api/network/bluetooth/disconnect` | 断开设备，`body: { "address": "..." }` |
+| POST | `/api/network/bluetooth/remove` | 忘记（移除）设备，`body: { "address": "..." }` |
 | GET | `/api/network/gps` | GPS 开关与定位状态：`enabled`（`perseus-gps.service`）、`gpsd`、`mode`（TPV：0 未知 / 1 无定位 / 2 2D / 3 3D）与 `lat` / `lon` / `alt` / `epx` / `epy` / `speed` |
 | POST | `/api/network/gps` | 开关 GPS，`body: { "enabled": true }`。执行 `perseus-gps on/off`（lhd → glgps → gpsd）；关闭时同时 `systemctl disable perseus-gps`。状态写入 settings 表 `network.gps_enabled`，开机时按上次关机前的状态恢复 |
 | GET | `/api/history/metrics` | 历史指标时间序列。查询参数 `range=1h\|6h\|24h\|7d`（默认 1h）、`max_points`（默认 500，会被夹到 50–2000）。返回 `timestamps` 与 `cpu_usage`、`memory_percent`、`memory_used_mb`、`load_1/5/15`、`battery_capacity`、`battery_power_w`、`thermal_max`、`process_count`、`network_rx_kbps`、`network_tx_kbps` 等序列，以及 `count`、`range`、`from`、`to` |
@@ -629,7 +650,7 @@ RUST_LOG=debug ./target/release/device-monitor-server
 
 ## 命令行参数
 
-服务进程无命令行参数；物理屏面板为独立二进制，支持 `--demo`（macOS 预览）与 `--page <0-3>`（直达第 1–4 页）。
+服务进程无命令行参数；物理屏面板为独立二进制，支持 `--demo`（macOS 预览）、`--page <0-2>`（直达第 1–3 页）、`--launcher` / `--settings` / `--terminal`（预览直达对应入口）。
 
 ---
 

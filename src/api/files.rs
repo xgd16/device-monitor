@@ -1102,7 +1102,7 @@ async fn run_size_scan(job: Arc<SizeScanJob>, paths: Vec<PathBuf>) {
             break;
         }
         {
-            let mut st = job.state.lock().unwrap();
+            let mut st = job.state.lock().unwrap_or_else(|e| e.into_inner());
             st.current = Some(path.display().to_string());
         }
 
@@ -1113,7 +1113,7 @@ async fn run_size_scan(job: Arc<SizeScanJob>, paths: Vec<PathBuf>) {
         })
         .await;
 
-        let mut st = job.state.lock().unwrap();
+        let mut st = job.state.lock().unwrap_or_else(|e| e.into_inner());
         if job.cancel.load(Ordering::Relaxed) {
             break;
         }
@@ -1130,7 +1130,7 @@ async fn run_size_scan(job: Arc<SizeScanJob>, paths: Vec<PathBuf>) {
         }
     }
 
-    let mut st = job.state.lock().unwrap();
+    let mut st = job.state.lock().unwrap_or_else(|e| e.into_inner());
     st.current = None;
     st.state = if st.scanned == st.total {
         "done"
@@ -1166,9 +1166,9 @@ pub async fn start_size_scan(Json(body): Json<SizeScanBody>) -> Json<Value> {
         return error("没有可扫描的文件夹");
     }
 
-    let mut guard = SIZE_SCAN.lock().unwrap();
+    let mut guard = SIZE_SCAN.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(job) = guard.as_ref() {
-        let st = job.state.lock().unwrap();
+        let st = job.state.lock().unwrap_or_else(|e| e.into_inner());
         if st.state == "running" {
             // 已有任务：返回同一个 job，前端切换到它的进度，不重复扫盘
             return success(serde_json::json!({
@@ -1211,14 +1211,14 @@ pub async fn start_size_scan(Json(body): Json<SizeScanBody>) -> Json<Value> {
 
 /// `GET /api/files/dirsize/status?job=`
 pub async fn size_scan_status(Query(q): Query<SizeScanQuery>) -> Json<Value> {
-    let guard = SIZE_SCAN.lock().unwrap();
+    let guard = SIZE_SCAN.lock().unwrap_or_else(|e| e.into_inner());
     let Some(job) = guard.as_ref() else {
         return success(serde_json::json!({ "state": "idle" }));
     };
     if job.id != q.job {
         return error("扫描任务不存在或已过期");
     }
-    let st = job.state.lock().unwrap();
+    let st = job.state.lock().unwrap_or_else(|e| e.into_inner());
     success(serde_json::json!({
         "job": job.id,
         "root": job.root,
@@ -1237,7 +1237,7 @@ pub async fn size_scan_status(Query(q): Query<SizeScanQuery>) -> Json<Value> {
 
 /// `POST /api/files/dirsize/cancel`
 pub async fn cancel_size_scan(Json(body): Json<SizeCancelBody>) -> Json<Value> {
-    let guard = SIZE_SCAN.lock().unwrap();
+    let guard = SIZE_SCAN.lock().unwrap_or_else(|e| e.into_inner());
     let Some(job) = guard.as_ref() else {
         return error("没有正在运行的扫描");
     };
