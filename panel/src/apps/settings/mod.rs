@@ -1,11 +1,12 @@
 //! 设置 App（抽屉里的第一个 App）的桥接层。
 //!
-//! 页面编号：0 首页 / 1 显示与外观 / 2 网络与连接 / 3 系统 / 4 电源 / 5 蓝牙 / 6 GPS。
+//! 页面编号：0 首页 / 1 显示与外观 / 2 网络与连接 / 3 系统 / 4 电源 / 5 蓝牙 / 6 GPS / 7 热点。
 //! 职责：
-//! - 设置 App 打开/关闭/子页导航（Rust 维护 page，便于知道何时需要拉取蓝牙/GPS 数据）；
+//! - 设置 App 打开/关闭/子页导航（Rust 维护 page，便于知道何时需要拉取蓝牙/GPS/热点数据）；
 //! - 采集间隔设置（POST /api/system/refresh）；
 //! - 蓝牙设备管理：刷新、扫描、配对+自动连接、连接、断开、忘记；
-//! - GPS 子页：仅在本页可见且亮屏时每 2 秒刷新 /api/network/gps，离开立即停止。
+//! - GPS 子页：仅在本页可见且亮屏时每 2 秒刷新 /api/network/gps，离开立即停止；
+//! - 热点子页：仅在本页可见且亮屏时每 2 秒刷新 /api/network/hotspot，离开立即停止。
 //!
 //! 线程模型与 wifi.rs/vpn.rs 一致：UI 回调只翻状态并起工作线程，结果经
 //! `ui_in_event_loop` 回到 UI。macOS 预览（demo）下走合成数据。
@@ -19,7 +20,7 @@ use slint::{ComponentHandle, Model, SharedString, Weak};
 use super::{AppMeta, PanelApp};
 use crate::api::{fetch_json_timeout, post_json};
 use crate::config::BASE;
-use crate::poll::{apply_bluetooth_value, apply_gps, apply_sys_info};
+use crate::poll::{apply_bluetooth_value, apply_gps, apply_hotspot, apply_sys_info};
 use crate::runtime::{SCREEN_ON, UiInEventLoop, begin_ui_transition, spawn_named, sync_model, tracing_or_log};
 use crate::{App, BtDevice, SettingsApp, Sys, Ui};
 
@@ -28,6 +29,8 @@ static SETTINGS_PAGE: AtomicI32 = AtomicI32::new(0);
 static DEMO: AtomicBool = AtomicBool::new(false);
 /// GPS 轮询代次：切页/关闭/熄屏时自增，旧线程下一拍退出。
 static GPS_GEN: AtomicU64 = AtomicU64::new(0);
+/// 热点轮询代次：同上。
+static HOTSPOT_GEN: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Copy)]
 enum BtAction {
@@ -166,6 +169,7 @@ fn page_label(page: i32) -> &'static str {
         4 => "电源",
         5 => "蓝牙",
         6 => "GPS",
+        7 => "热点",
         _ => "未知",
     }
 }
@@ -185,6 +189,7 @@ fn open(w: &Weak<App>) {
     SETTINGS_VISIBLE.store(true, Ordering::SeqCst);
     SETTINGS_PAGE.store(0, Ordering::SeqCst);
     GPS_GEN.fetch_add(1, Ordering::SeqCst);
+    HOTSPOT_GEN.fetch_add(1, Ordering::SeqCst);
     {
         let sys = ui.global::<Sys>();
         sys.set_bt_error("".into());
@@ -207,6 +212,7 @@ fn do_close(ui: &App) {
     SETTINGS_VISIBLE.store(false, Ordering::SeqCst);
     SETTINGS_PAGE.store(0, Ordering::SeqCst);
     GPS_GEN.fetch_add(1, Ordering::SeqCst);
+    HOTSPOT_GEN.fetch_add(1, Ordering::SeqCst);
     tracing_or_log("设置 App → 关闭");
     begin_ui_transition(&ui.as_weak());
 }
@@ -244,7 +250,7 @@ impl PanelApp for Settings {
 }
 
 fn go(w: &Weak<App>, page: i32) {
-    if !(0..=6).contains(&page) {
+    if !(0..=7).contains(&page) {
         return;
     }
     let Some(ui) = w.upgrade() else { return };
@@ -258,7 +264,7 @@ fn back(w: &Weak<App>) {
     let Some(ui) = w.upgrade() else { return };
     let page = ui.global::<SettingsApp>().get_page();
     match page {
-        5 | 6 => apply_page(w, &ui, 2),
+        5..=7 => apply_page(w, &ui, 2),
         1..=4 => apply_page(w, &ui, 0),
         _ => do_close(&ui),
     }
@@ -271,11 +277,13 @@ fn apply_page(w: &Weak<App>, ui: &App, page: i32) {
     g.set_bt_confirm(false);
     SETTINGS_PAGE.store(page, Ordering::SeqCst);
     GPS_GEN.fetch_add(1, Ordering::SeqCst);
+    HOTSPOT_GEN.fetch_add(1, Ordering::SeqCst);
     tracing_or_log(&format!("设置 App 子页 → {}", page_label(page)));
     match page {
         3 => refresh_system_info(w),
         5 => bt_refresh(w),
         6 => start_gps_poll(w),
+        7 => start_hotspot_poll(w),
         _ => {}
     }
 }
@@ -576,6 +584,43 @@ fn run_bt_action(w: &Weak<App>, address: String, action: BtAction) {
 }
 
 // ────────────────────────── GPS ──────────────────────────
+
+// ────────────────────────── 热点 ──────────────────────────
+
+fn start_hotspot_poll(w: &Weak<App>) {
+    let generation = HOTSPOT_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    if DEMO.load(Ordering::SeqCst) {
+        return;
+    }
+    let w = w.clone();
+    std::thread::Builder::new()
+        .name("hotspot-poll".into())
+        .spawn(move || {
+            loop {
+                if HOTSPOT_GEN.load(Ordering::SeqCst) != generation
+                    || !SETTINGS_VISIBLE.load(Ordering::SeqCst)
+                    || SETTINGS_PAGE.load(Ordering::SeqCst) != 7
+                    || !SCREEN_ON.load(Ordering::Relaxed)
+                {
+                    return;
+                }
+                if let Ok(v) = fetch_json_timeout(&format!("{BASE}/network/hotspot"), Duration::from_secs(6)) {
+                    apply_hotspot(&w, &v);
+                }
+                for _ in 0..8 {
+                    std::thread::sleep(Duration::from_millis(250));
+                    if HOTSPOT_GEN.load(Ordering::SeqCst) != generation
+                        || !SETTINGS_VISIBLE.load(Ordering::SeqCst)
+                        || SETTINGS_PAGE.load(Ordering::SeqCst) != 7
+                        || !SCREEN_ON.load(Ordering::Relaxed)
+                    {
+                        return;
+                    }
+                }
+            }
+        })
+        .ok();
+}
 
 fn start_gps_poll(w: &Weak<App>) {
     let generation = GPS_GEN.fetch_add(1, Ordering::SeqCst) + 1;

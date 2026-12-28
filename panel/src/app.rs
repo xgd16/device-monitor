@@ -8,10 +8,10 @@ use std::time::Duration;
 
 use slint::ComponentHandle;
 
-use crate::api::{fetch_json, jf, post_bluetooth, post_brightness, post_gps, post_power};
+use crate::api::{fetch_json, jf, post_bluetooth, post_brightness, post_gps, post_hotspot, post_power};
 use crate::clock::{spawn_weather_feed, tick_clock};
 use crate::config::{BASE, MACOS_TEXT_NUDGE, MIN_BRIGHTNESS};
-use crate::poll::{apply_bluetooth, apply_gps, spawn_system_poller, spawn_token_poller, spawn_token_ws};
+use crate::poll::{apply_bluetooth, apply_gps, apply_hotspot, spawn_system_poller, spawn_token_poller, spawn_token_ws};
 use crate::runtime::{
     UiInEventLoop, begin_ui_transition, init_logging, spawn_named, spawn_screen_watch, tracing_or_log,
 };
@@ -282,6 +282,62 @@ fn run_inner() -> Result<(), String> {
                             let sys = ui.global::<Sys>();
                             sys.set_gps_busy(false);
                             sys.set_gps_error(e.to_string().into());
+                        })
+                        .ok();
+                    }
+                }
+            });
+        });
+    }
+
+    // 设置页热点开关：与 GPS 同款交互——工作线程下发，成功后重新拉一次
+    // /network/hotspot 回填真实状态；失败（如上游信道不是 149）把服务端原文显示在卡片脚注。
+    {
+        let w = weak.clone();
+        app.global::<Ui>().on_set_hotspot(move |enabled: bool| {
+            let Some(ui) = w.upgrade() else { return };
+            {
+                let sys = ui.global::<Sys>();
+                if sys.get_hotspot_busy() {
+                    return;
+                }
+                sys.set_hotspot_busy(true);
+                sys.set_hotspot_error("".into());
+            }
+            let w = w.clone();
+            spawn_named("hotspot-toggle", move || {
+                if demo {
+                    // 演示：API 不存在，本地翻转供预览
+                    std::thread::sleep(Duration::from_millis(350));
+                    w.ui_in_event_loop(move |ui| {
+                        let sys = ui.global::<Sys>();
+                        sys.set_hotspot_on(enabled);
+                        sys.set_hotspot_busy(false);
+                        sys.set_hotspot_state(if enabled { "运行中" } else { "已停止" }.into());
+                    })
+                    .ok();
+                    return;
+                }
+                match post_hotspot(enabled) {
+                    Ok(()) => {
+                        if let Ok(v) = fetch_json(&format!("{BASE}/network/hotspot")) {
+                            apply_hotspot(&w, &v);
+                        }
+                        w.ui_in_event_loop(move |ui| {
+                            ui.global::<Sys>().set_hotspot_busy(false);
+                        })
+                        .ok();
+                    }
+                    Err(e) => {
+                        tracing_or_log(&format!("热点切换失败：{e}"));
+                        // 失败也回读一次真实状态（例如服务处于自动重启）
+                        if let Ok(v) = fetch_json(&format!("{BASE}/network/hotspot")) {
+                            apply_hotspot(&w, &v);
+                        }
+                        w.ui_in_event_loop(move |ui| {
+                            let sys = ui.global::<Sys>();
+                            sys.set_hotspot_busy(false);
+                            sys.set_hotspot_error(e.to_string().into());
                         })
                         .ok();
                     }

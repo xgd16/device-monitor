@@ -96,6 +96,13 @@ export struct BtDevice {
 }
 
 
+// 热点客户端租约（/api/network/hotspot clients）
+export struct HotspotClient {
+    ip: string,
+    mac: string,
+    hostname: string,
+}
+
 // 公共键盘按键（Rust keyboard.rs 数据驱动下发，Keyboard 组件只负责渲染）
 export struct KeyCap {
     uid: int,
@@ -219,6 +226,20 @@ export global Sys {
     in-out property <string> gps-acc: "--";
     in-out property <string> gps-speed: "--";
     in-out property <string> gps-updated: "";
+    // 热点开关（设置页「网络与连接 → 热点」）：perseus-hotspot.service + ap0。
+    // hotspot-on 为当前实际广播（服务 active 且 ap0 存在）；hotspot-busy 防重复提交；
+    // hotspot-error 显示在卡片脚注（失败信息），hotspot-hint 为不可用原因提示。
+    in-out property <bool> hotspot-on: false;
+    in-out property <bool> hotspot-busy: false;
+    in-out property <string> hotspot-error: "";
+    in-out property <string> hotspot-hint: "";
+    in-out property <string> hotspot-state: "--";
+    in-out property <string> hotspot-ssid: "--";
+    in-out property <string> hotspot-password: "--";
+    in-out property <string> hotspot-channel: "--";
+    in-out property <string> hotspot-ip: "--";
+    in-out property <[HotspotClient]> hotspot-clients: [];
+    in-out property <string> hotspot-updated: "";
     in-out property <string> rx: "0 B/s";
     in-out property <string> tx: "0 B/s";
     in-out property <bool> vpn-ok: false;
@@ -395,6 +416,9 @@ export global Ui {
     // 设置页 GPS 开关：设备上 POST /api/network/gps（perseus-gps on|off，联动 gpsd），
     // 工作线程执行，成功后重新拉取 /api/network/gps 回填开关与定位状态。
     callback set-gps(bool);
+    // 设置页热点开关：设备上 POST /api/network/hotspot（perseus-hotspot enable/start 或
+    // disable --now），工作线程执行，成功后重新拉取 /api/network/hotspot 回填状态。
+    callback set-hotspot(bool);
 }
 
 // ── 公共自绘键盘（终端 / WiFi 密码框 / 后续其它输入共用）──

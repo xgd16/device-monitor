@@ -8,6 +8,7 @@ pub mod charge;
 pub mod cpu;
 pub mod disk;
 pub mod hardware;
+pub mod hotspot;
 pub mod memory;
 pub mod mihomo;
 pub mod network;
@@ -274,6 +275,35 @@ pub struct GpsInfo {
     pub epy: f64,
     /// 地面速度（m/s）
     pub speed: f64,
+}
+
+/// 热点（perseus-hotspot）客户端租约。
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct HotspotClient {
+    pub ip: String,
+    pub mac: String,
+    pub hostname: String,
+}
+
+/// 热点（perseus-hotspot 服务）状态。
+///
+/// `enabled` 是开机自启（`systemctl is-enabled`），`active` 是当前是否在广播
+/// （服务 active 且 `ap0` 接口存在）；`state` 为 `systemctl is-active` 原文。
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct HotspotInfo {
+    pub enabled: bool,
+    pub active: bool,
+    pub state: String,
+    /// hostapd.conf 的 ssid / wpa_passphrase / channel
+    pub ssid: String,
+    pub password: String,
+    pub channel: String,
+    pub iface: String,
+    pub ip: String,
+    /// 当前 DHCP 租约（dnsmasq.leases）
+    pub clients: Vec<HotspotClient>,
+    /// 不可用 / 启动失败时的原因提示（空 = 正常）
+    pub hint: String,
 }
 
 /// 采集完整系统概览，聚合各子模块采集结果。

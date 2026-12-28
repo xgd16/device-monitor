@@ -37,7 +37,7 @@
 | 磁盘 | 分区容量、inode、I/O 统计、设备类型 |
 | 温度 | 遍历 `/sys/class/thermal` 全部传感器 |
 | 电池 | 电量、充放电状态、电压/电流/功率/温度、预估剩余时间；USB / 无线 / 未充电三态；学习实际充电上限并计算健康度 |
-| 网络 | 网卡状态、IP、累计流量与实时速率；WiFi / 蓝牙详情；GPS 开关与定位状态 |
+| 网络 | 网卡状态、IP、累计流量与实时速率；WiFi / 蓝牙详情；GPS 开关与定位状态；热点（`perseus-hotspot`）开关、状态与客户端租约 |
 | 代理（mihomo） | 控制器状态、版本、模式、TUN、当前节点与链路、选择方式、连接数、累计流量、订阅更新时间；物理屏可切换运行模式与节点、一键测试全组延迟 |
 | AI 网关 | XTokenHub 服务状态（`systemctl is-active xtokenhub`） |
 | 进程 | 进程列表、详情查看、发送信号终止进程 |
@@ -235,6 +235,7 @@ device-monitor/
 │   │   ├── battery.rs  charge.rs     # 电池健康学习、充电三态去抖
 │   │   ├── hardware.rs               # 手电筒/背光/LED/充电/GPU/扬声器
 │   │   ├── network.rs                # 网卡、WiFi、蓝牙、GPS 开关与开机恢复
+│   │   ├── hotspot.rs                # 热点（perseus-hotspot）状态、租约与开关
 │   │   ├── mihomo.rs  xtokenhub.rs   # 代理与 AI 网关状态
 │   │   └── power_key.rs              # 电源键监听（evdev）
 │   ├── store/                        # SQLite 持久化（指标 / 告警）
@@ -406,7 +407,7 @@ cargo run -p device-monitor-panel -- --demo
 | 分区 | 能力 |
 |------|------|
 | 显示与外观 | 深色/浅色主题（`display.theme`）；屏幕反转 180°（`display.flip`，通过过渡 splash + 退出重拉切换 KMS 旋转与触摸矩阵）；亮度滑块（下限 2%，拖动回调 50ms 归并后写 `POST /api/hardware/brightness`，成功后记入 `display.brightness` 并在下次启动补下发） |
-| 网络与连接 | **WiFi**：全屏操作页，扫描周边网络（仅页面打开时触发扫描，SSID/加密/频段/信号），公共键盘输入密码连接，查看 BSSID/IP，支持断开与忘记网络；**代理节点**：`VpnOverlay` 切换模式、选节点、测延迟、更新订阅；**蓝牙**：开关、扫描（约 8 秒带 RSSI）、配对/连接/断开/忘记；**GPS**：开关、服务状态与经纬度/海拔/精度/速度，子页可见且亮屏时每 2 秒刷新 |
+| 网络与连接 | **WiFi**：全屏操作页，扫描周边网络（仅页面打开时触发扫描，SSID/加密/频段/信号），公共键盘输入密码连接，查看 BSSID/IP，支持断开与忘记网络；**代理节点**：`VpnOverlay` 切换模式、选节点、测延迟、更新订阅；**蓝牙**：开关、扫描（约 8 秒带 RSSI）、配对/连接/断开/忘记；**GPS**：开关、服务状态与经纬度/海拔/精度/速度，子页可见且亮屏时每 2 秒刷新；**热点**：开关 `perseus-hotspot.service`，显示 SSID / 密码 / 信道 / 地址、客户端租约与不可用原因，开启前预检上游 WiFi 已连接且位于信道 149，关闭同时 `disable` 开机自启 |
 | 系统 | 系统版本/名称、内核、架构、设备型号、主机名、IPv4、面板版本、运行时长、负载与资源摘要；采集间隔 1/3/5/10 秒（`POST /api/system/refresh`，立即生效并持久化） |
 | 电源 | 重启 / 关机（二次确认后 `POST /api/system/power`，服务端延迟 1.5 秒执行 `systemctl --no-block`，面板先显示提示；失败保留确认层可重试） |
 
@@ -555,7 +556,7 @@ sudo ./test_vibrate 500   # 振动 500ms
 | GET | `/api/battery` | 电池状态（含 `charge_source` / `charge_label` 三态、`effective_max_pct` / `display_capacity_pct` / `is_degraded` / `at_charge_limit`） |
 | GET | `/api/history/metrics` | 历史指标序列：`range=1h\|6h\|24h\|7d`（默认 1h）、`max_points`（默认 500，限制 50–2000）；返回时间戳与 CPU、内存、负载、电量、功率、最高温、进程数、网络速率等序列 |
 
-### 网络（WiFi / 蓝牙 / GPS）
+### 网络（WiFi / 蓝牙 / GPS / 热点）
 
 | 方法 | 路径 | 说明 |
 |------|------|------|
@@ -574,6 +575,8 @@ sudo ./test_vibrate 500   # 振动 500ms
 | POST | `/api/network/bluetooth/remove` | 忘记（移除）设备，body `{ "address" }` |
 | GET | `/api/network/gps` | GPS 状态：`enabled`（`perseus-gps.service`）、`gpsd`、`mode`（0 未知 / 1 无定位 / 2 2D / 3 3D）与 `lat` / `lon` / `alt` / `epx` / `epy` / `speed` |
 | POST | `/api/network/gps` | 开关 GPS，body `{ "enabled": true }`；调用 `perseus-gps on/off`（lhd → glgps → gpsd），关闭同时 `disable` 服务；状态写入 `network.gps_enabled` |
+| GET | `/api/network/hotspot` | 热点状态：`enabled`（开机自启）、`active`（服务 active 且 `ap0` 存在）、`state`、`ssid` / `password` / `channel`（hostapd.conf）、`ip`、`clients`（dnsmasq 租约 `ip` / `mac` / `hostname`）与 `hint`（不可用原因） |
+| POST | `/api/network/hotspot` | 开关热点，body `{ "enabled": true }`；开启前预检上游 `wlan0` 已连接且信道 149，再 `systemctl enable` + `start perseus-hotspot`；关闭执行 `systemctl disable --now perseus-hotspot` |
 
 ### 进程、日志与告警
 

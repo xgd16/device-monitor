@@ -16,7 +16,7 @@ use crate::runtime::{
     REFRESH_REQUESTED, SCREEN_ON, TPS_SEQ, TPS_STREAMS, TPS_WIN, UiInEventLoop, read_screen_on, spawn_named,
     sync_model, tracing_or_log,
 };
-use crate::{App, BtDevice, Sys, Tok, Ui};
+use crate::{App, BtDevice, HotspotClient, Sys, Tok, Ui};
 
 // ────────────────────────── 系统轮询线程 ──────────────────────────
 
@@ -143,6 +143,9 @@ pub(crate) fn spawn_system_poller(w: Weak<App>) {
                 }
                 if let Ok(v) = fetch_json(&format!("{BASE}/network/gps")) {
                     apply_gps(&w, &v);
+                }
+                if let Ok(v) = fetch_json(&format!("{BASE}/network/hotspot")) {
+                    apply_hotspot(&w, &v);
                 }
             }
             if it.is_multiple_of(15) {
@@ -654,6 +657,57 @@ pub(crate) fn apply_gps(w: &Weak<App>, v: &Value) {
         sys.set_gps_acc(acc.into());
         sys.set_gps_speed(speed.into());
         sys.set_gps_updated(updated.into());
+    })
+    .ok();
+}
+
+/// 热点状态回填：开关来自 `/api/network/hotspot` 的 `active`（服务 active 且 ap0 存在）。
+pub(crate) fn apply_hotspot(w: &Weak<App>, v: &Value) {
+    let on = jb(v, "active");
+    let state = match js(v, "state").as_str() {
+        "active" => "运行中",
+        "inactive" => "已停止",
+        "activating" | "reloading" | "refreshing" => "启动中",
+        "deactivating" => "停止中",
+        "failed" => "失败",
+        other if !other.is_empty() => other,
+        _ => "--",
+    }
+    .to_string();
+    let ssid = js(v, "ssid");
+    let password = js(v, "password");
+    let channel = js(v, "channel");
+    let ip = js(v, "ip");
+    let hint = js(v, "hint");
+    let clients: Vec<HotspotClient> = v
+        .get("clients")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .map(|c| HotspotClient {
+                    ip: js(c, "ip").into(),
+                    mac: js(c, "mac").into(),
+                    hostname: js(c, "hostname").into(),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let updated = format!("更新 {}", chrono::Local::now().format("%H:%M:%S"));
+    w.ui_in_event_loop(move |ui| {
+        let sys = ui.global::<Sys>();
+        sys.set_hotspot_on(on);
+        if on {
+            // 已恢复广播时清掉上次切换失败留下的错误文案
+            sys.set_hotspot_error("".into());
+        }
+        sys.set_hotspot_state(state.into());
+        sys.set_hotspot_ssid(if ssid.is_empty() { "--".to_string() } else { ssid }.into());
+        sys.set_hotspot_password(if password.is_empty() { "--".to_string() } else { password }.into());
+        sys.set_hotspot_channel(if channel.is_empty() { "--".to_string() } else { channel }.into());
+        sys.set_hotspot_ip(if ip.is_empty() { "--".to_string() } else { ip }.into());
+        sys.set_hotspot_hint(hint.into());
+        sys.set_hotspot_clients(sync_model(sys.get_hotspot_clients(), clients));
+        sys.set_hotspot_updated(updated.into());
     })
     .ok();
 }

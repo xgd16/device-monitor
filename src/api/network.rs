@@ -12,6 +12,8 @@
 //! - `POST /api/network/bluetooth/pair|connect|disconnect|remove` — 设备配对/连接/断开/忘记
 //! - `GET /api/network/gps` — GPS 开关与定位状态（perseus-gps + gpsd TPV）
 //! - `POST /api/network/gps` — GPS 开关（`{ "enabled": true|false }`）
+//! - `GET /api/network/hotspot` — 热点状态（perseus-hotspot + hostapd.conf + dnsmasq 租约）
+//! - `POST /api/network/hotspot` — 热点开关（`{ "enabled": true|false }`）
 
 use super::{error, success};
 use crate::collector;
@@ -112,6 +114,31 @@ pub async fn gps_power(Json(p): Json<GpsPowerParams>) -> Json<Value> {
         Ok(Ok(())) => success(serde_json::json!({ "enabled": enabled })),
         Ok(Err(e)) => error(&e),
         Err(e) => error(&format!("GPS 切换任务异常: {e}")),
+    }
+}
+
+/// `GET /api/network/hotspot` — 热点状态（perseus-hotspot.service + hostapd.conf + 租约）。
+pub async fn hotspot_info() -> Json<Value> {
+    match tokio::task::spawn_blocking(collector::hotspot::get_hotspot_info).await {
+        Ok(info) => success(info),
+        Err(e) => error(&format!("热点状态任务异常: {e}")),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct HotspotPowerParams {
+    pub enabled: bool,
+}
+
+/// `POST /api/network/hotspot` — 开关热点（enable/start 或 disable --now）。
+///
+/// 开启前预检上游 `wlan0` 已连接且信道 149；关闭会等待脚本清理 ap0/nft/策略路由。
+pub async fn hotspot_power(Json(p): Json<HotspotPowerParams>) -> Json<Value> {
+    let enabled = p.enabled;
+    match tokio::task::spawn_blocking(move || collector::hotspot::set_hotspot_enabled(enabled)).await {
+        Ok(Ok(())) => success(serde_json::json!({ "enabled": enabled })),
+        Ok(Err(e)) => error(&e),
+        Err(e) => error(&format!("热点切换任务异常: {e}")),
     }
 }
 

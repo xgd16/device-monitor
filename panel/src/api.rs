@@ -122,6 +122,17 @@ pub(crate) fn post_gps(enabled: bool) -> Result<(), ApiError> {
     )
 }
 
+/// 下发热点开关：POST /api/network/hotspot。
+/// 开 = 预检上游后 systemctl enable + start；关 = systemctl disable --now
+/// （最多等待约 15s 清理 ap0 / nft / 策略路由），超时给到 25s。
+pub(crate) fn post_hotspot(enabled: bool) -> Result<(), ApiError> {
+    post_unit(
+        &format!("{BASE}/network/hotspot"),
+        &json!({ "enabled": enabled }),
+        Duration::from_secs(25),
+    )
+}
+
 /// 下发亮度：POST /api/hardware/brightness，服务端换算成背光节点的绝对值写入。
 pub(crate) fn post_brightness(percent: u32) -> Result<(), ApiError> {
     let percent = percent.clamp(MIN_BRIGHTNESS, 100);

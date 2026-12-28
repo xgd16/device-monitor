@@ -9,7 +9,7 @@ use slint::{ComponentHandle, Weak};
 use crate::config::{HIST_BARS, TPS_H, TPS_POINTS, TPS_W};
 use crate::format::polyline;
 use crate::poll::{
-    apply_alerts, apply_bluetooth, apply_disk, apply_gps, apply_hardware, apply_overview, apply_process,
+    apply_alerts, apply_bluetooth, apply_disk, apply_gps, apply_hardware, apply_hotspot, apply_overview, apply_process,
     apply_services, apply_sys_info, apply_token, apply_wifi, set_ws_ok,
 };
 use crate::runtime::{UiInEventLoop, spawn_named};
@@ -27,6 +27,24 @@ pub(crate) fn spawn_demo(w: Weak<App>) {
             "kernel": "7.1.0-rc1-sdm845-otg",
             "arch": "aarch64",
             "model": "Xiaomi Mi MIX 3",
+        }),
+    );
+    // 设置页「热点」子页（静态一次；演示下开关在 app.rs 本地翻转）
+    apply_hotspot(
+        &w,
+        &json!({
+            "enabled": true,
+            "active": true,
+            "state": "active",
+            "ssid": "ubuntu_net",
+            "password": "demo-password",
+            "channel": "149",
+            "iface": "ap0",
+            "ip": "10.42.0.1/24",
+            "clients": [
+                {"ip": "10.42.0.94", "mac": "1e:02:a5:68:89:78", "hostname": "iPhone"},
+            ],
+            "hint": "",
         }),
     );
     // 系统侧：每 2s 生成一份合成 overview

@@ -1,6 +1,6 @@
 // 设置 App（抽屉里的第一个 App）：全屏覆盖层，分组首页 + 子页。
 //
-// 页面编号：0 首页 / 1 显示与外观 / 2 网络与连接 / 3 系统 / 4 电源 / 5 蓝牙 / 6 GPS
+// 页面编号：0 首页 / 1 显示与外观 / 2 网络与连接 / 3 系统 / 4 电源 / 5 蓝牙 / 6 GPS / 7 热点
 // 页面切换由 Rust apps/settings/mod.rs 驱动的 SettingsApp.page；子页返回逻辑也在 Rust。
 // 视觉沿用「台面仪表」：方角、发丝线、主墨、mono 小标题、深/浅主题令牌。
 import { Theme } from "../theme.slint";
@@ -8,7 +8,7 @@ import { Sys, Ui, Wifi, Vpn } from "../data.slint";
 import { FlipText, Mono, SheetHead, SegItem, KeyRow } from "../widgets.slint";
 
 // ── 设置 App（抽屉里的第一个 App）──
-// 页面编号：0 首页 / 1 显示与外观 / 2 网络与连接 / 3 系统 / 4 电源 / 5 蓝牙 / 6 GPS
+// 页面编号：0 首页 / 1 显示与外观 / 2 网络与连接 / 3 系统 / 4 电源 / 5 蓝牙 / 6 GPS / 7 热点
 export global SettingsApp {
     in-out property <bool> visible: false;
     in-out property <int> page: 0;
@@ -572,13 +572,15 @@ export component SettingsAppView inherits Rectangle {
         : (SettingsApp.page == 3 ? "系统"
         : (SettingsApp.page == 4 ? "电源"
         : (SettingsApp.page == 5 ? "蓝牙"
-        : (SettingsApp.page == 6 ? "GPS" : "设置")))));
+        : (SettingsApp.page == 6 ? "GPS"
+        : (SettingsApp.page == 7 ? "热点" : "设置"))))));
     property <string> page-code: SettingsApp.page == 1 ? "DISPLAY"
         : (SettingsApp.page == 2 ? "CONNECTIVITY"
         : (SettingsApp.page == 3 ? "SYSTEM"
         : (SettingsApp.page == 4 ? "POWER"
         : (SettingsApp.page == 5 ? "BLUETOOTH"
-        : (SettingsApp.page == 6 ? "GPS" : "SETTINGS")))));
+        : (SettingsApp.page == 6 ? "GPS"
+        : (SettingsApp.page == 7 ? "HOTSPOT" : "SETTINGS"))))));
 
     // ── 顶栏：返回键 + 标题 + mono 编码 ──
     Rectangle {
@@ -663,7 +665,9 @@ export component SettingsAppView inherits Rectangle {
             ? Ui.brightness-text
             : (SettingsApp.page == 2
                 ? (Sys.online ? "ONLINE" : "OFFLINE")
-                : (SettingsApp.page == 5 ? (Sys.bt-on ? "ON" : "OFF") : (SettingsApp.page == 6 ? (Sys.gps-on ? "ON" : "OFF") : "v" + Ui.panel-version)));
+                : (SettingsApp.page == 5 ? (Sys.bt-on ? "ON" : "OFF")
+                : (SettingsApp.page == 6 ? (Sys.gps-on ? "ON" : "OFF")
+                : (SettingsApp.page == 7 ? (Sys.hotspot-on ? "ON" : "OFF") : "v" + Ui.panel-version))));
         font-size: 10px;
         font-family: Theme.font-mono;
         color: Theme.muted;
@@ -707,7 +711,8 @@ export component SettingsAppView inherits Rectangle {
             title: "网络与连接";
             sub: (Sys.wifi-ok ? Sys.wifi-ssid : "WiFi 未连接")
                 + " · " + Sys.bt
-                + " · GPS " + (Sys.gps-on ? (Sys.gps-fix == "" ? "已开启" : Sys.gps-fix) : "关闭");
+                + " · GPS " + (Sys.gps-on ? (Sys.gps-fix == "" ? "已开启" : Sys.gps-fix) : "关闭")
+                + " · 热点 " + (Sys.hotspot-on ? "开" : "关");
             status: Sys.vpn-node;
             status-tint: Sys.vpn-ok ? Theme.success : Theme.muted;
             pick => {
@@ -1008,12 +1013,25 @@ export component SettingsAppView inherits Rectangle {
                 SettingsApp.go(6);
             }
         }
+        NavRow {
+            x: 0px;
+            y: 434px;
+            width: 508px;
+            title: "热点";
+            sub: (Sys.hotspot-ssid == "--" ? "ubuntu_net" : Sys.hotspot-ssid)
+                + " · 5GHz 信道 " + Sys.hotspot-channel + " · 点击管理热点与密码";
+            status: Sys.hotspot-on ? "已开启 · \{Sys.hotspot-clients.length} 台" : "已关闭";
+            status-tint: Sys.hotspot-on ? Theme.success : Theme.muted;
+            pick => {
+                SettingsApp.go(7);
+            }
+        }
         Text {
             x: 0px;
-            y: 456px;
+            y: 556px;
             width: 508px;
             height: 22px;
-            text: "WiFi 管理页支持扫描 / 连接 / 断开 / 忘记网络；代理由 mihomo 控制器管理";
+            text: "WiFi / 热点 / 蓝牙由本机服务管理；代理由 mihomo 控制器管理";
             font-size: 8.5px;
             color: Theme.muted;
             font-family: Theme.font-body;
@@ -1431,6 +1449,173 @@ export component SettingsAppView inherits Rectangle {
             width: 508px;
             height: 40px;
             text: "仅在本页打开时每 2 秒刷新 /api/network/gps；离开本页或熄屏立即停止轮询。";
+            font-size: 8.5px;
+            color: Theme.muted;
+            font-family: Theme.font-body;
+            wrap: word-wrap;
+        }
+    }
+
+    // ═══════════ 7 热点 ═══════════
+    if SettingsApp.page == 7 : Rectangle {
+        x: 16px;
+        y: 112px;
+        width: 508px;
+        height: 1038px;
+        background: transparent;
+
+        SheetHead {
+            x: 0px;
+            y: 0px;
+            width: 508px;
+            title: "热点开关";
+            meta: Sys.hotspot-on ? "已开启" : (Sys.hotspot-state == "启动中" ? "启动中" : "已关闭");
+            meta-tint: Sys.hotspot-on ? Theme.success : Theme.muted;
+        }
+        Rectangle {
+            x: 0px;
+            y: 32px;
+            width: 508px;
+            height: 88px;
+            border-radius: 4px;
+            background: Theme.card;
+            border-width: 1px;
+            border-color: Theme.border;
+
+            Text {
+                x: 16px;
+                y: 14px;
+                width: parent.width - 100px;
+                height: 24px;
+                text: "WiFi 热点";
+                font-size: 14px;
+                font-weight: 700;
+                color: Theme.emphasis;
+                font-family: Theme.font-body;
+                vertical-alignment: TextVerticalAlignment.center;
+            }
+            Text {
+                x: 16px;
+                y: 42px;
+                width: parent.width - 100px;
+                height: 34px;
+                text: Sys.hotspot-busy
+                    ? "正在切换热点（关闭约需数秒）…"
+                    : "perseus-hotspot · " + (Sys.hotspot-ssid == "--" ? "ubuntu_net" : Sys.hotspot-ssid)
+                        + " · 5GHz 信道 " + Sys.hotspot-channel;
+                font-size: 9px;
+                color: Sys.hotspot-busy ? Theme.warning : Theme.muted;
+                font-family: Theme.font-body;
+                vertical-alignment: TextVerticalAlignment.center;
+                overflow: elide;
+            }
+            Toggle {
+                x: parent.width - 70px;
+                y: 28px;
+                checked: Sys.hotspot-on;
+                enabled: !Sys.hotspot-busy;
+                toggled => {
+                    Ui.set-hotspot(!Sys.hotspot-on);
+                }
+            }
+        }
+        Text {
+            x: 0px;
+            y: 126px;
+            width: 508px;
+            height: 36px;
+            text: Sys.hotspot-error != ""
+                ? Sys.hotspot-error
+                : (Sys.hotspot-hint != ""
+                    ? Sys.hotspot-hint
+                    : "热点流量经 mihomo 透明代理；关闭会同时取消开机自启");
+            font-size: 8.5px;
+            color: Sys.hotspot-error != "" ? Theme.error
+                : (Sys.hotspot-hint != "" ? Theme.warning : Theme.muted);
+            font-family: Theme.font-body;
+            wrap: word-wrap;
+            overflow: elide;
+        }
+
+        SheetHead {
+            x: 0px;
+            y: 176px;
+            width: 508px;
+            title: "热点状态";
+            meta: Sys.hotspot-updated;
+        }
+        KeyRow { x: 0px; y: 206px; width: 508px; height: 34px; k: "服务状态"; v: Sys.hotspot-state; }
+        KeyRow { x: 0px; y: 240px; width: 508px; height: 34px; k: "SSID"; v: Sys.hotspot-ssid; }
+        KeyRow { x: 0px; y: 274px; width: 508px; height: 34px; k: "密码"; v: Sys.hotspot-password; }
+        KeyRow { x: 0px; y: 308px; width: 508px; height: 34px; k: "无线"; v: "5GHz · 信道 " + Sys.hotspot-channel; }
+        KeyRow { x: 0px; y: 342px; width: 508px; height: 34px; k: "热点地址"; v: Sys.hotspot-ip; }
+        KeyRow { x: 0px; y: 376px; width: 508px; height: 34px; k: "已连接客户端"; v: "\{Sys.hotspot-clients.length} 台"; }
+
+        SheetHead {
+            x: 0px;
+            y: 424px;
+            width: 508px;
+            title: "客户端租约";
+            meta: "\{Sys.hotspot-clients.length} 台";
+        }
+        if Sys.hotspot-clients.length == 0 : Text {
+            x: 0px;
+            y: 462px;
+            width: 508px;
+            height: 36px;
+            text: Sys.hotspot-on ? "当前没有已连接客户端" : "热点已关闭";
+            font-size: 10px;
+            color: Theme.muted;
+            font-family: Theme.font-body;
+            horizontal-alignment: TextHorizontalAlignment.center;
+            vertical-alignment: TextVerticalAlignment.center;
+        }
+        ListView {
+            x: 0px;
+            y: 458px;
+            width: 508px;
+            height: 420px;
+            vertical-scrollbar-policy: ScrollBarPolicy.always-off;
+            for c in Sys.hotspot-clients : Rectangle {
+                width: 508px;
+                height: 44px;
+                background: Theme.card;
+                border-width: 1px;
+                border-color: Theme.border;
+                border-radius: 4px;
+                Text {
+                    x: 12px;
+                    y: 5px;
+                    width: parent.width - 24px;
+                    height: 16px;
+                    text: c.hostname == "" ? c.ip : c.hostname + " · " + c.ip;
+                    font-size: 10px;
+                    font-weight: 600;
+                    color: Theme.emphasis;
+                    font-family: Theme.font-body;
+                    vertical-alignment: TextVerticalAlignment.center;
+                    overflow: elide;
+                }
+                Mono {
+                    x: 12px;
+                    y: 22px;
+                    width: parent.width - 24px;
+                    height: 14px;
+                    text: c.mac;
+                    font-size: 8px;
+                    color: Theme.muted;
+                    vertical-alignment: TextVerticalAlignment.center;
+                    overflow: elide;
+                }
+            }
+        }
+
+        Text {
+            x: 0px;
+            y: 900px;
+            width: 508px;
+            height: 40px;
+            text: "仅在本页打开时每 2 秒刷新 /api/network/hotspot；开启需上游 WiFi 已连接且位于信道 149。";
             font-size: 8.5px;
             color: Theme.muted;
             font-family: Theme.font-body;
