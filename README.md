@@ -575,7 +575,7 @@ sudo ./test_vibrate 500   # 振动 500ms
 | POST | `/api/network/bluetooth/remove` | 忘记（移除）设备，body `{ "address" }` |
 | GET | `/api/network/gps` | GPS 状态：`enabled`（`perseus-gps.service`）、`gpsd`、`mode`（0 未知 / 1 无定位 / 2 2D / 3 3D）与 `lat` / `lon` / `alt` / `epx` / `epy` / `speed` |
 | POST | `/api/network/gps` | 开关 GPS，body `{ "enabled": true }`；调用 `perseus-gps on/off`（lhd → glgps → gpsd），关闭同时 `disable` 服务；状态写入 `network.gps_enabled` |
-| GET | `/api/network/hotspot` | 热点状态：`enabled`（开机自启）、`active`（服务 active 且 `ap0` 存在）、`state`、`ssid` / `password` / `channel`（hostapd.conf）、`ip`、`clients`（dnsmasq 租约 `ip` / `mac` / `hostname`）与 `hint`（不可用原因） |
+| GET | `/api/network/hotspot` | 热点状态：`enabled`（开机自启）、`active`（服务 active 且 `ap0` 存在）、`state`、`ssid` / `password` / `channel`（运行时读取设备 `/etc/perseus-hotspot/hostapd.conf`，密码不入库）、`ip`、`clients`（dnsmasq 租约 `ip` / `mac` / `hostname`，未广播时为空）与 `hint`（不可用原因） |
 | POST | `/api/network/hotspot` | 开关热点，body `{ "enabled": true }`；开启前预检上游 `wlan0` 已连接且信道 149，再 `systemctl enable` + `start perseus-hotspot`；关闭执行 `systemctl disable --now perseus-hotspot` |
 
 ### 进程、日志与告警

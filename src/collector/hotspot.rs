@@ -166,7 +166,9 @@ pub fn get_hotspot_info() -> HotspotInfo {
     let enabled = unit_enabled(SERVICE);
     let ap_up = iface_exists(IFACE);
     let active = state == "active" && ap_up;
-    let mut clients = fs::read_to_string(LEASES_FILE).map(|t| parse_leases(&t)).unwrap_or_default();
+    // 停止后租约文件可能残留旧记录，未广播时统一返回空列表
+    let mut clients =
+        if active { fs::read_to_string(LEASES_FILE).map(|t| parse_leases(&t)).unwrap_or_default() } else { Vec::new() };
     clients.sort_by(|a, b| a.ip.cmp(&b.ip));
     let hint = if active {
         String::new()
