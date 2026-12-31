@@ -281,7 +281,7 @@ device-monitor/
 
 - **Rust 1.88+**（edition 2024，使用 let-chains）
 - **Linux** 内核，具备 `/proc`、`/sys`
-- 可选系统命令：`ip` / `iw` / `nmcli`（网络与 WiFi）、`bluetoothctl` / `hciconfig` / `rfkill`（蓝牙）、`pactl` / `amixer`（扬声器）、`gpspipe`（GPS）、`vibrate`（振动）、`df` / `kill` / `dmesg`、`rar` / `unrar` / `7z`（RAR 压缩解压）
+- 可选系统命令：`ip` / `iw` / `nmcli`（网络与 WiFi）、`bluetoothctl` / `hciconfig` / `rfkill`（蓝牙）、`pactl` / `amixer`（扬声器）、`gpspipe`（GPS）、`vibrate`（振动，源码见 `scripts/vibrate.c`，设备安装到 `/usr/local/bin/vibrate`）、`df` / `kill` / `dmesg`、`rar` / `unrar` / `7z`（RAR 压缩解压）
 
 在 Ubuntu 上编译 `panel` 需要的系统开发包（与 CI 一致）：
 
@@ -391,7 +391,7 @@ cargo run -p device-monitor-panel -- --demo
 
 ### 功能抽屉与 App 框架
 
-底栏非控件区域上滑超过 64px 打开功能抽屉（3 列 App 宫格，可滚动），点击遮罩、向下滑或熄屏自动关闭。
+底栏非控件区域上滑超过 40px 打开功能抽屉（3 列 App 宫格，可滚动；手势感应区越出屏幕底边，从屏幕外底边往里滑同样有效），点击遮罩、向下滑或熄屏自动关闭。
 
 - 统一接口：`panel/src/apps/mod.rs` 的 `PanelApp` + `REGISTRY`
 - 壳层：`panel/ui/apps/launcher.slint` + `host.slint`
@@ -433,7 +433,7 @@ GPS / 蓝牙开关状态写入 settings 表（`network.gps_enabled` / `network.b
 
 实现位于 `panel/ui/keyboard.slint`（渲染）+ `panel/src/keyboard.rs`（控制器），数据驱动 `KeyCap` 模型，布局分 `terminal` / `password` / `input` 三套变体：
 
-- **按压行为**：按下立即高亮并轻震（`panel/src/haptic.rs` 直驱 `spmi_haptics`，`FF_RUMBLE` 12ms / 20%，不 `spawn` 外部 `vibrate`）；抬手提交，手指滑出按键取消；整块键盘一个指针层统一命中，多指只跟踪第一触点。
+- **按压行为**：按下立即高亮并轻震（`panel/src/haptic.rs` 直驱 haptics 输入设备 `spmi_haptics` / `pmi8998_haptics`，`FF_RUMBLE` 12ms / 20%，不 `spawn` 外部 `vibrate`）；抬手提交，手指滑出按键取消；整块键盘一个指针层统一命中，多指只跟踪第一触点。
 - **长按**：退格 / Delete / 方向键 350ms 后每 55ms 连发并保留修饰键；字母/标点/数字键长按弹出候选层（如 q–p 对应 1–0），拖选高亮、松手提交、滑出取消；Shift 单点一次大写、长按切换大写锁。
 - **修饰键**：Ctrl / Alt 粘滞可叠加、再点取消、使用后自动复位；完整 xterm 编码（Ctrl/Alt+方向键、Home/End/PgUp/PgDn/Delete、Shift+Tab=`ESC [ Z`、Ctrl+Space=NUL、Alt+Backspace=`ESC DEL`、Alt+字符=ESC 前缀、F1–F12 等）。
 - **终端布局**：顶排 `Esc / Ctrl / Alt / Tab / ← / ↑ / ↓ / → / Home / End`；底排 `PgUp / PgDn / Del / Fn / | / ~ / \` / _ / 收起`；含字母、123 符号、扩展符号与 Fn 层。

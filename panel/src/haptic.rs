@@ -1,8 +1,8 @@
 //! 轻触震动反馈：自绘键盘按键按下时给一次 12ms / 20% 轻震。
 //!
 //! 不走服务端 `/api/hardware/vibrate`：那条路径每次都要 spawn 外部 `vibrate` 进程并
-//! 至少阻塞 50ms，打字会明显滞后。这里在面板进程内直接打开 `spmi_haptics` 的
-//! evdev 节点，启动时上传一个短促 FF_RUMBLE 效果，按键时只写一条 24 字节 EV_FF
+//! 至少阻塞 50ms，打字会明显滞后。这里在面板进程内直接打开 haptics 输入设备
+//! 的 evdev 节点，启动时上传一个短促 FF_RUMBLE 效果，按键时只写一条 24 字节 EV_FF
 //! play 事件（微秒级），且只在按下时触发（不跟 clicked 等抬手）。
 //! 非 Linux（macOS 预览）或找不到马达时静默 no-op。
 
@@ -20,7 +20,7 @@ mod linux {
     const TAP_MS: u16 = 12;
     const TAP_STRENGTH_PCT: u32 = 20;
 
-    const HAPTIC_DEVICE_NAME: &str = "spmi_haptics";
+    const HAPTIC_DEVICE_NAMES: &[&str] = &["spmi_haptics", "pmi8998_haptics"];
     const FF_RUMBLE: u16 = 0x50;
     const EV_FF: u16 = 0x15;
     /// `_IOW('E', 0x80, struct ff_effect)`：arm64 上 ff_effect 为 48 字节（union 8 字节对齐）。
@@ -75,11 +75,11 @@ mod linux {
             }
             let sys_name = entry.path().join("device/name");
             let dev_name = fs::read_to_string(sys_name).unwrap_or_default();
-            if dev_name.trim() == HAPTIC_DEVICE_NAME {
+            if HAPTIC_DEVICE_NAMES.contains(&dev_name.trim()) {
                 return Ok(format!("/dev/input/{name}"));
             }
         }
-        Err(format!("未找到 {HAPTIC_DEVICE_NAME} 输入设备"))
+        Err(format!("未找到 haptics 输入设备（{}）", HAPTIC_DEVICE_NAMES.join(" / ")))
     }
 
     impl Engine {
@@ -125,7 +125,7 @@ mod linux {
     }
 }
 
-/// 启动时发现并打开 spmi_haptics，上传轻震效果；失败只记一条日志，不影响面板。
+/// 启动时发现并打开 haptics 输入设备，上传轻震效果；失败只记一条日志，不影响面板。
 #[cfg(target_os = "linux")]
 pub fn init() {
     linux::init();
