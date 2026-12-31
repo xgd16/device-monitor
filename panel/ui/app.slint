@@ -8,6 +8,7 @@ import { PageToken } from "page-token.slint";
 import { PageClock } from "page-clock.slint";
 import { WifiOverlay } from "wifi.slint";
 import { VpnOverlay } from "vpn.slint";
+import { VolumeHud } from "volume-hud.slint";
 import { Launcher, LauncherSheet } from "apps/launcher.slint";
 import { AppHost, AppHub } from "apps/host.slint";
 
@@ -205,6 +206,12 @@ export component App inherits Window {
     property <float> launcher-presence: Launcher.visible ? 1.0 : 0.0;
     animate launcher-presence {
         duration: 300ms;
+        easing: ease-out;
+    }
+    // 音量键浮窗淡入淡出（Ui.volume-visible 由 Rust 音量监听写入）
+    property <float> volume-presence: Ui.volume-visible ? 1.0 : 0.0;
+    animate volume-presence {
+        duration: 180ms;
         easing: ease-out;
     }
 
@@ -659,6 +666,25 @@ export component App inherits Window {
                 x: 0px;
                 y: 0px;
                 presence: root.vpn-presence;
+            }
+        }
+
+        // ── 音量键浮窗：最高层（盖住页面 / 抽屉 App / 各类弹窗），无 TouchArea 不拦截触摸 ──
+        Rectangle {
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 100%;
+            visible: root.volume-presence > 0.001 || Ui.volume-visible;
+            VolumeHud {
+                x: 0px;
+                y: 0px;
+                width: 100%;
+                height: 100%;
+                presence: root.volume-presence;
+                level: Ui.volume-level;
+                label: Ui.volume-text;
+                muted: Ui.volume-muted;
             }
         }
     }

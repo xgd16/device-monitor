@@ -1,0 +1,136 @@
+// iOS 风格音量浮窗：屏幕亮时随音量键短暂出现（竖向胶囊 + 底部扬声器/读数徽章）。
+// 纯展示组件：没有 TouchArea，不拦截触摸；显隐由 Rust 写 Ui.volume-visible，presence 负责淡入淡出。
+import { Theme } from "theme.slint";
+
+export component VolumeHud inherits Rectangle {
+    in property <float> presence: 0.0;
+    in property <float> level: 0.0;
+    in property <string> label: "0%";
+    in property <bool> muted: false;
+
+    background: transparent;
+
+    property <float> pct: Math.max(0.0, Math.min(root.level, 100.0));
+    property <length> pill-x: 24px;
+    property <length> pill-y: 128px;
+    property <length> pill-w: 64px;
+    property <length> pill-h: 208px;
+    property <length> pad: 7px;
+    property <length> inner-w: root.pill-w - root.pad * 2;
+    property <length> inner-h: root.pill-h - root.pad * 2;
+    property <length> fill-h: root.inner-h * root.pct / 100.0;
+    property <length> badge-y: root.pill-y + root.pill-h + 12px;
+    property <color> panel-bg: Theme.card-alt.with-alpha(0.96);
+
+    opacity: root.presence;
+
+    // 竖向胶囊：轨道 + 自下而上的填充（滑动过渡模拟 iOS 音量条）
+    Rectangle {
+        x: root.pill-x;
+        y: root.pill-y + (1.0 - root.presence) * 10px;
+        width: root.pill-w;
+        height: root.pill-h;
+        border-radius: root.pill-w / 2;
+        background: root.panel-bg;
+        border-width: 1px;
+        border-color: Theme.border;
+
+        Rectangle {
+            x: root.pad;
+            y: root.pad;
+            width: root.inner-w;
+            height: root.inner-h;
+            border-radius: root.inner-w / 2;
+            background: Theme.track.with-alpha(0.65);
+        }
+        Rectangle {
+            x: root.pad;
+            y: root.pill-h - root.pad - self.height;
+            width: root.inner-w;
+            height: root.fill-h;
+            border-radius: Math.min(root.inner-w / 2, self.height / 2);
+            background: Theme.emphasis;
+            animate height {
+                duration: 140ms;
+                easing: ease-out;
+            }
+            animate y {
+                duration: 140ms;
+                easing: ease-out;
+            }
+        }
+    }
+
+    // 扬声器 + 读数徽章：实底小胶囊避免与下方页面文字叠在一起看不清
+    Rectangle {
+        x: root.pill-x + root.pill-w / 2 - 46px;
+        y: root.badge-y + (1.0 - root.presence) * 10px;
+        width: 92px;
+        height: 34px;
+        border-radius: 17px;
+        background: root.panel-bg;
+        border-width: 1px;
+        border-color: Theme.border;
+
+        // 喇叭本体 + 两条声波；静音时压灰并加斜杠
+        Path {
+            x: 8px;
+            y: 4px;
+            width: 30px;
+            height: 26px;
+            fit: ImageFit.preserve;
+            commands: "M 3 9 L 8 9 L 14 4 L 14 22 L 8 17 L 3 17 Z";
+            fill: root.muted ? Theme.muted : Theme.emphasis;
+        }
+        if !root.muted : Path {
+            x: 8px;
+            y: 4px;
+            width: 30px;
+            height: 26px;
+            fit: ImageFit.preserve;
+            commands: "M 17 9 A 5.5 5.5 0 0 1 17 17";
+            stroke: Theme.emphasis;
+            stroke-width: 1.8px;
+            stroke-line-cap: round;
+            fill: transparent;
+        }
+        if !root.muted : Path {
+            x: 8px;
+            y: 4px;
+            width: 30px;
+            height: 26px;
+            fit: ImageFit.preserve;
+            commands: "M 19.5 6 A 9.5 9.5 0 0 1 19.5 20";
+            stroke: Theme.emphasis;
+            stroke-width: 1.8px;
+            stroke-line-cap: round;
+            fill: transparent;
+        }
+        if root.muted : Path {
+            x: 8px;
+            y: 4px;
+            width: 30px;
+            height: 26px;
+            fit: ImageFit.preserve;
+            commands: "M 4 4 L 25 22";
+            stroke: Theme.muted;
+            stroke-width: 2px;
+            stroke-line-cap: round;
+            fill: transparent;
+        }
+
+        Text {
+            x: 40px;
+            y: Theme.text-nudge;
+            width: 48px;
+            height: 100%;
+            text: root.label;
+            font-size: 11px;
+            font-weight: 700;
+            font-family: Theme.font-mono;
+            color: root.muted ? Theme.muted : Theme.fg;
+            horizontal-alignment: TextHorizontalAlignment.left;
+            vertical-alignment: TextVerticalAlignment.center;
+        }
+    }
+}

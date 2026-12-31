@@ -17,7 +17,7 @@ use crate::runtime::{
 };
 use crate::startup::{preset_touch_matrix, spawn_transition_splash, wait_for_splash_handoff};
 use crate::{App, Sys, Theme, Ui, Vpn, Wifi};
-use crate::{apps, demo, haptic, keyboard, vpn, wifi};
+use crate::{apps, demo, haptic, keyboard, volume, vpn, wifi};
 
 /// 启动面板主循环；初始化失败时记录错误并以非零状态退出。
 pub fn run() {
@@ -397,9 +397,19 @@ fn run_inner() -> Result<(), String> {
     // 抽屉 App 统一注册：初始化各 App 回调、功能抽屉、演示直达（--<app-id>）与物理键盘分发
     apps::init(&app, weak.clone(), demo);
 
+    // 预览辅助：`--demo --volume-hud [percent]` 常显音量浮窗（真机上无效果）
+    if demo {
+        let args: Vec<String> = std::env::args().collect();
+        if let Some(i) = args.iter().position(|a| a == "--volume-hud") {
+            let pct = args.get(i + 1).and_then(|v| v.parse::<u32>().ok()).unwrap_or(62).min(100);
+            volume::show_preview(&app, pct, pct == 0);
+        }
+    }
+
     if demo {
         demo::spawn_demo(weak.clone());
     } else {
+        volume::init(weak.clone());
         spawn_screen_watch(weak.clone());
         spawn_system_poller(weak.clone());
         spawn_token_poller(weak.clone());

@@ -56,7 +56,7 @@
 | 充电模式 | 仅供电不充电 / 正常充电 |
 | GPU 频率上限 | sysfs GPU devfreq 节点 |
 | WiFi 省电 | `iw dev <iface> set power_save` |
-| 扬声器 | 音量 / 静音 / 测试音（按可用后端选择 sink） |
+| 扬声器 | 音量 / 静音 / 测试音（优先用户态 PipeWire-pulse 的 `perseus_speaker`，套接字 `/run/user/1000/pulse/native`，回退旧 `/run/pulse/native` 与 ALSA） |
 | 振动 | 外部 `vibrate` 命令（支持多段模式）；`test_vibrate.rs` 为 ioctl 版测试工具 |
 | 释放内存 | `sync` + `/proc/sys/vm/drop_caches`（需 root） |
 | mihomo 订阅更新 | 执行 `MIHOMO_FETCH_SUB_SCRIPT`（默认 `/home/user/code/fetch_sub.py`） |
@@ -86,7 +86,7 @@ Web 端「NFC」页调用设备 NFC 控制器（Mi Mix 3 为 NXP PN80T，i2c `3-
 - **唯一物理显示**：`panel/`（Slint 1.18 + Skia Vulkan，linuxkms 直驱 DRM，libinput 触摸，固定竖屏 540×1170 逻辑分辨率）。主界面横向 3 页：**系统监控 / Token 用量 / 时钟**。
 - **功能抽屉**：底栏上滑打开 3 列 App 宫格，内置 **设置**、**终端**、**文件** 三个 App；统一 `PanelApp` 接口 + `REGISTRY` 注册表，新增 App 只需实现接口并注册。
 - **公共自绘键盘**：终端、WiFi 密码框、文件输入页共用一套数据驱动键盘（terminal / password / input 三种变体），支持轻震、滑出取消、长按连发、长按候选、Shift 锁定、Ctrl/Alt 粘滞与 Fn 层。
-- **按键**：电源键单击 = 熄屏/亮屏；双击 = 切换白光/黄光手电筒。
+- **按键**：电源键单击 = 熄屏/亮屏；双击 = 切换白光/黄光手电筒。音量上/下 = 调整默认输出 sink 音量（`wpctl`，5% 步进，长按连发，音量上解除静音）；屏幕亮着时面板左上角短暂显示 iOS 风格音量浮窗（竖向音量条 + 扬声器/百分比徽章，约 1.6s 淡出），熄屏时只调音量不更新 UI。监听在 `panel/src/volume.rs`（按 `capabilities/key` 位图自动发现音量键设备，跳过耳机孔伪设备），浮窗在 `panel/ui/volume-hud.slint`；macOS 预览可用 `--demo --volume-hud 62` 常显查看。
 
 ### 其他
 

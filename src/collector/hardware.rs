@@ -194,7 +194,9 @@ const BATTERY_SUPPLY: &str = "qcom-battery";
 const GPU_DEVFREQ: &str = "/sys/class/devfreq/5000000.gpu";
 const WIFI_IFACE: &str = "wlan0";
 const SPEAKER_SINK: &str = "perseus_speaker";
-const PULSE_SOCKET: &str = "/run/pulse/native";
+/// PulseAudio / PipeWire-pulse 套接字候选：
+/// 7.3.7 已改为用户态 PipeWire（xgd，uid 1000），旧路径仅在兼容旧系统时保留。
+const PULSE_SOCKET_CANDIDATES: [&str; 2] = ["/run/user/1000/pulse/native", "/run/pulse/native"];
 const ALSA_SPEAKER_PCM: &str = "hw:0,2";
 const RX7_VOLUME_MAX: u32 = 124;
 
@@ -262,8 +264,12 @@ fn pactl_cmd() -> String {
     command_path(&["/usr/bin/pactl", "/bin/pactl", "pactl"])
 }
 
+fn pulse_socket() -> Option<&'static str> {
+    PULSE_SOCKET_CANDIDATES.iter().copied().find(|path| Path::new(path).exists())
+}
+
 fn pulse_server_available() -> bool {
-    Path::new(PULSE_SOCKET).exists()
+    pulse_socket().is_some()
 }
 
 fn run_command(name: &str, args: &[&str], env: Option<(&str, &str)>) -> Result<String, String> {
@@ -283,7 +289,8 @@ fn run_command(name: &str, args: &[&str], env: Option<(&str, &str)>) -> Result<S
 }
 
 fn run_pactl(args: &[&str]) -> Result<String, String> {
-    let server = format!("unix:{PULSE_SOCKET}");
+    let socket = pulse_socket().ok_or_else(|| "未找到 PulseAudio / PipeWire-pulse 套接字".to_string())?;
+    let server = format!("unix:{socket}");
     run_command(&pactl_cmd(), args, Some(("PULSE_SERVER", &server)))
 }
 
@@ -368,7 +375,7 @@ fn read_speaker_state() -> SpeakerState {
         .and_then(|o| {
             String::from_utf8_lossy(&o.stdout)
                 .lines()
-                .find_map(|line| line.strip_prefix(": values="))
+                .find_map(|line| line.trim().strip_prefix(": values="))
                 .and_then(|v| v.parse().ok())
         })
         .unwrap_or(0);
@@ -1186,8 +1193,10 @@ pub fn play_speaker_test() -> Result<(), String> {
         }
     }
 
-    if pulse_sink_available() {
-        let server = format!("unix:{PULSE_SOCKET}");
+    if pulse_sink_available()
+        && let Some(socket) = pulse_socket()
+    {
+        let server = format!("unix:{socket}");
         run_command(
             "sh",
             &[

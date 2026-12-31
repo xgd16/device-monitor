@@ -220,7 +220,8 @@ pub(crate) fn spawn_screen_watch(w: Weak<App>) {
                 let _ = w.upgrade_in_event_loop(move |ui| {
                     ui.global::<Ui>().set_screen_on(on);
                     if !on {
-                        // 熄屏时收起功能抽屉与所有 App，亮屏后回到主界面
+                        // 熄屏时收起音量浮窗、功能抽屉与所有 App，亮屏后回到主界面
+                        ui.global::<Ui>().set_volume_visible(false);
                         let launcher = ui.global::<Launcher>();
                         if launcher.get_visible() {
                             launcher.set_visible(false);
