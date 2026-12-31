@@ -431,16 +431,25 @@ export component App inherits Window {
                     property <length> start-x: 0px;
                     property <length> start-y: 0px;
                     property <bool> tracking: false;
+                    // 快速上滑在手指移动过程中就触发，不必等到抬手；40 逻辑像素
+                    // 对应物理屏约 80 像素，避免短促手势需要拖过整个底栏才响应。
                     pointer-event(e) => {
                         if (e.kind == PointerEventKind.down) {
                             start-x = self.mouse-x;
                             start-y = self.mouse-y;
                             tracking = true;
+                        } else if (e.kind == PointerEventKind.move && tracking) {
+                            let dx = self.mouse-x - start-x;
+                            let dy = self.mouse-y - start-y;
+                            if (dy <= -40px && abs(dy) > abs(dx) * 1.1) {
+                                tracking = false;
+                                Launcher.open();
+                            }
                         } else if (e.kind == PointerEventKind.up) {
                             if (tracking) {
                                 let dx = self.mouse-x - start-x;
                                 let dy = self.mouse-y - start-y;
-                                if (dy <= -64px && abs(dy) > abs(dx) * 1.2) {
+                                if (dy <= -40px && abs(dy) > abs(dx) * 1.1) {
                                     Launcher.open();
                                 }
                             }
