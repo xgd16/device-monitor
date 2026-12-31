@@ -11,7 +11,7 @@ interface MetricsBarProps {
 /** 面板页脚：一行低对比度说明文字 */
 function Foot({ children }: { children: ReactNode }) {
   return (
-    <div className="mt-auto flex flex-wrap items-center justify-center gap-x-2 border-t border-default-100 pt-2 font-mono text-[9px] opacity-40 xl:text-[10px]">
+    <div className="mt-auto flex flex-wrap items-center justify-center gap-x-2 border-t border-default-100 pt-2 font-mono text-[10px] opacity-70 xl:text-[10.5px]">
       {children}
     </div>
   );
@@ -37,7 +37,12 @@ export function MetricsBar({ data, processes }: MetricsBarProps) {
   return (
     <>
       {/* 温度 */}
-      <Panel label="温度" index={2} hint={`${data.thermal.length} 传感器`}>
+      <Panel
+        label="温度"
+        index={2}
+        hint={`${data.thermal.length} 传感器`}
+        className="h-full md:col-span-1 xl:col-span-2"
+      >
         <Hero
           value={maxTemp.toFixed(1)}
           unit="°C"
@@ -64,7 +69,12 @@ export function MetricsBar({ data, processes }: MetricsBarProps) {
       </Panel>
 
       {/* 负载 */}
-      <Panel label="负载" index={3} hint={`${cores} 逻辑核`}>
+      <Panel
+        label="负载"
+        index={3}
+        hint={`${cores} 逻辑核`}
+        className="h-full md:col-span-1 xl:col-span-2"
+      >
         <Hero value={load1.toFixed(2)} note={`${loadTrend} 1 分钟`} />
         <div className="flex flex-col gap-1.5">
           {[
@@ -92,7 +102,12 @@ export function MetricsBar({ data, processes }: MetricsBarProps) {
       </Panel>
 
       {/* 进程 */}
-      <Panel label="进程" index={4} hint={`${runningProcs} 运行`}>
+      <Panel
+        label="进程"
+        index={4}
+        hint={`${runningProcs} 运行`}
+        className="h-full md:col-span-1 xl:col-span-2"
+      >
         <Hero value={data.process_count} note="总进程数" />
         <div className="flex flex-col gap-1.5">
           {topCpu.length === 0 && (

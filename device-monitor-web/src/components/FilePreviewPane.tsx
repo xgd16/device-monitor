@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Chip } from '@heroui/react';
+import { Button, Chip, Spinner } from '@heroui/react';
 import {
   RiArrowLeftLine,
   RiArrowRightLine,
@@ -139,11 +139,11 @@ function CsvPreview({ content, filename }: { content: string; filename: string }
               key={r}
               className={r === 0 ? 'bg-default-100/60 font-semibold' : 'hover:bg-default-100/40'}
             >
-              <td className="sticky left-0 select-none border border-default-200 bg-content1 px-2 py-1 text-right text-foreground/30">
+              <td className="sticky left-0 select-none border border-default-200 bg-content1 px-2 py-1.5 text-right font-mono text-[10px] text-muted">
                 {r + 1}
               </td>
               {row.map((cell, c) => (
-                <td key={c} className="whitespace-pre-wrap border border-default-200 px-2 py-1">
+                <td key={c} className="whitespace-pre-wrap border border-default-200 px-2.5 py-1.5">
                   {cell}
                 </td>
               ))}
@@ -203,38 +203,47 @@ function ImageViewer({ url, name, onError }: ImageViewerProps) {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex shrink-0 items-center justify-center gap-1 pb-2">
-        <Button size="sm" variant="ghost" isIconOnly aria-label="缩小" onPress={() => zoom(-0.25)}>
-          <RiSubtractLine className="h-4 w-4" />
-        </Button>
-        <span className="w-12 text-center font-mono text-xs text-foreground/60">
+      <div className="flex shrink-0 flex-wrap items-center justify-center gap-1 pb-2.5">
+        <button
+          type="button"
+          aria-label="缩小"
+          onClick={() => zoom(-0.25)}
+          className="dm-fm-iconbtn inline-flex h-9 w-9 items-center justify-center rounded-lg text-foreground/70 transition-colors hover:bg-default-100 hover:text-foreground"
+        >
+          <RiSubtractLine className="h-4 w-4" aria-hidden />
+        </button>
+        <span className="w-12 text-center font-mono text-xs text-foreground/70">
           {Math.round(scale * 100)}%
         </span>
-        <Button size="sm" variant="ghost" isIconOnly aria-label="放大" onPress={() => zoom(0.25)}>
-          <RiAddLine className="h-4 w-4" />
-        </Button>
-        <Button
-          size="sm"
-          variant="ghost"
-          isIconOnly
-          aria-label="旋转"
-          onPress={() => setRotation((r) => (r + 90) % 360)}
+        <button
+          type="button"
+          aria-label="放大"
+          onClick={() => zoom(0.25)}
+          className="dm-fm-iconbtn inline-flex h-9 w-9 items-center justify-center rounded-lg text-foreground/70 transition-colors hover:bg-default-100 hover:text-foreground"
         >
-          <RiRestartLine className="h-4 w-4" />
-        </Button>
-        <Button
-          size="sm"
-          variant="ghost"
-          onPress={() => {
+          <RiAddLine className="h-4 w-4" aria-hidden />
+        </button>
+        <button
+          type="button"
+          aria-label="旋转"
+          onClick={() => setRotation((r) => (r + 90) % 360)}
+          className="dm-fm-iconbtn inline-flex h-9 w-9 items-center justify-center rounded-lg text-foreground/70 transition-colors hover:bg-default-100 hover:text-foreground"
+        >
+          <RiRestartLine className="h-4 w-4" aria-hidden />
+        </button>
+        <button
+          type="button"
+          onClick={() => {
             setScale(1);
             setRotation(0);
             setOffset({ x: 0, y: 0 });
           }}
+          className="dm-fm-iconbtn inline-flex h-9 items-center rounded-lg px-3 text-xs text-foreground/75 transition-colors hover:bg-default-100 hover:text-foreground"
         >
           重置
-        </Button>
+        </button>
         {dims && (
-          <span className="ml-2 font-mono text-[11px] text-foreground/40">
+          <span className="ml-2 font-mono text-[11px] text-muted">
             {dims.w}×{dims.h}
           </span>
         )}
@@ -527,17 +536,21 @@ export function FilePreviewPane({
       className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-content1"
       aria-label={name}
     >
-      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-default-200 px-3 py-1.5">
-        <KindIcon kind={kind} className="h-4 w-4 shrink-0 text-foreground/50" />
+      <div className="flex shrink-0 flex-wrap items-center gap-1 border-b border-default-200 px-1.5 py-1 sm:gap-2 sm:px-3 sm:py-1.5">
+        <KindIcon kind={kind} className="ml-1 h-4 w-4 shrink-0 text-foreground/60" />
         <div className="flex min-w-0 flex-1 items-center gap-2">
-          <span className="truncate font-mono text-[10px] text-foreground/40" title={path}>
+          <span
+            className="hidden truncate font-mono text-[11px] text-foreground/55 sm:inline"
+            title={path}
+          >
             {path}
           </span>
-          <span className="hidden shrink-0 text-[10px] text-foreground/30 sm:inline">
+          <span className="hidden shrink-0 text-[11px] text-muted sm:inline">
             {formatSize(totalSize || entry.size)} · {formatTime(entry.modified)}
           </span>
           {dirty && (
-            <span className="shrink-0 rounded bg-warning/10 px-1.5 py-0.5 text-[10px] text-warning">
+            <span className="dm-pill dm-pill--warning shrink-0">
+              <span className="h-1.5 w-1.5 rounded-full bg-warning" aria-hidden />
               未保存
             </span>
           )}
@@ -547,87 +560,104 @@ export function FilePreviewPane({
         </Chip>
 
         {kind === 'html' && !isBinary && (
-          <div className="flex shrink-0 overflow-hidden rounded-md border border-default-200 text-xs">
+          <div className="dm-seg shrink-0" role="group" aria-label="网页视图模式">
             <button
               type="button"
-              className={`flex items-center gap-1 px-2 py-1 ${htmlMode === 'preview' ? 'bg-accent/15 text-accent' : 'hover:bg-default-100'}`}
+              className="dm-seg__btn"
+              aria-pressed={htmlMode === 'preview'}
               onClick={() => setHtmlMode('preview')}
             >
-              <RiEyeLine className="h-3.5 w-3.5" /> 网页
+              <RiEyeLine className="h-3.5 w-3.5" aria-hidden /> 网页
             </button>
             <button
               type="button"
-              className={`flex items-center gap-1 border-l border-default-200 px-2 py-1 ${htmlMode === 'code' ? 'bg-accent/15 text-accent' : 'hover:bg-default-100'}`}
+              className="dm-seg__btn"
+              aria-pressed={htmlMode === 'code'}
               onClick={() => setHtmlMode('code')}
               disabled={loading}
-              title={loading ? '加载中...' : '查看源码'}
+              title={loading ? '加载中…' : '查看源码'}
             >
-              <RiCodeLine className="h-3.5 w-3.5" /> 代码
+              <RiCodeLine className="h-3.5 w-3.5" aria-hidden /> 代码
             </button>
             <button
               type="button"
-              className={`flex items-center gap-1 border-l border-default-200 px-2 py-1 ${htmlMode === 'edit' ? 'bg-accent/15 text-accent' : 'hover:bg-default-100'}`}
+              className="dm-seg__btn"
+              aria-pressed={htmlMode === 'edit'}
               onClick={() => setHtmlMode('edit')}
               disabled={!canEdit}
               title={!canEdit ? '文件未完整加载，已禁用编辑' : '编辑'}
             >
-              <RiEditLine className="h-3.5 w-3.5" /> 编辑
+              <RiEditLine className="h-3.5 w-3.5" aria-hidden /> 编辑
             </button>
           </div>
         )}
 
         {hasViewToggle && !isBinary && (
-          <div className="flex shrink-0 overflow-hidden rounded-md border border-default-200 text-xs">
+          <div className="dm-seg shrink-0" role="group" aria-label="预览或编辑">
             <button
               type="button"
-              className={`flex items-center gap-1 px-2 py-1 ${view === 'preview' ? 'bg-accent/15 text-accent' : 'hover:bg-default-100'}`}
+              className="dm-seg__btn"
+              aria-pressed={view === 'preview'}
               onClick={() => setView('preview')}
             >
-              <RiEyeLine className="h-3.5 w-3.5" /> 预览
+              <RiEyeLine className="h-3.5 w-3.5" aria-hidden /> 预览
             </button>
             <button
               type="button"
-              className={`flex items-center gap-1 border-l border-default-200 px-2 py-1 ${view === 'edit' ? 'bg-accent/15 text-accent' : 'hover:bg-default-100'}`}
+              className="dm-seg__btn"
+              aria-pressed={view === 'edit'}
               onClick={() => setView('edit')}
               disabled={!canEdit}
               title={!canEdit ? '文件未完整加载，已禁用编辑' : '编辑'}
             >
-              编辑
+              <RiEditLine className="h-3.5 w-3.5" aria-hidden /> 编辑
             </button>
           </div>
         )}
 
         {showSave && (
-          <Button size="sm" variant="secondary" onPress={handleSave} isDisabled={saving}>
-            {saving ? '保存中...' : justSaved ? '已保存' : '保存'}
+          <Button
+            size="sm"
+            variant={dirty ? 'primary' : 'secondary'}
+            onPress={handleSave}
+            isDisabled={saving || !dirty}
+            className="font-medium"
+          >
+            {saving ? '保存中…' : justSaved ? '已保存' : dirty ? '保存更改' : '已保存'}
           </Button>
         )}
         {kind === 'image' && (
-          <Button
-            size="sm"
-            variant="ghost"
-            isIconOnly
+          <button
+            type="button"
             aria-label="在新标签打开"
-            onPress={() => window.open(mediaUrl, '_blank')}
+            title="在新标签打开"
+            onClick={() => window.open(mediaUrl, '_blank')}
+            className="dm-fm-iconbtn inline-flex h-9 w-9 items-center justify-center rounded-lg text-foreground/65 transition-colors hover:bg-default-100 hover:text-foreground"
           >
-            <RiExternalLinkLine className="h-4 w-4" />
-          </Button>
+            <RiExternalLinkLine className="h-4 w-4" aria-hidden />
+          </button>
         )}
-        <Button
-          size="sm"
-          variant="ghost"
-          isIconOnly
+        <button
+          type="button"
           aria-label="下载"
-          onPress={() => window.open(downloadUrl(path), '_blank')}
+          title="下载"
+          onClick={() => window.open(downloadUrl(path), '_blank')}
+          className="dm-fm-iconbtn inline-flex h-9 w-9 items-center justify-center rounded-lg text-foreground/65 transition-colors hover:bg-default-100 hover:text-foreground"
         >
-          <RiDownloadLine className="h-4 w-4" />
-        </Button>
-        <Button size="sm" variant="ghost" isIconOnly aria-label="关闭" onPress={onClose}>
-          <RiCloseLine className="h-4 w-4" />
-        </Button>
+          <RiDownloadLine className="h-4 w-4" aria-hidden />
+        </button>
+        <button
+          type="button"
+          aria-label="关闭"
+          title="关闭"
+          onClick={onClose}
+          className="dm-fm-iconbtn inline-flex h-9 w-9 items-center justify-center rounded-lg text-foreground/65 transition-colors hover:bg-default-100 hover:text-foreground"
+        >
+          <RiCloseLine className="h-4 w-4" aria-hidden />
+        </button>
       </div>
 
-      <div className="relative min-h-0 flex-1 overflow-auto p-3 sm:p-4">
+      <div className="relative min-h-0 flex-1 overflow-auto overscroll-contain p-2.5 sm:p-4">
         {lossy && !isBinary && (
           <div className="mb-2 flex items-start gap-1.5 rounded-md bg-warning/10 px-2 py-1.5 text-[11px] text-warning">
             <RiErrorWarningLine className="mt-0.5 h-3.5 w-3.5 shrink-0" />
@@ -635,8 +665,9 @@ export function FilePreviewPane({
           </div>
         )}
         {loading && (
-          <div className="flex h-full items-center justify-center text-sm text-foreground/50">
-            加载中...
+          <div className="dm-empty h-full" role="status">
+            <Spinner size="md" />
+            正在读取文件…
           </div>
         )}
 
@@ -754,7 +785,7 @@ export function FilePreviewPane({
               title={name}
               className="min-h-[50vh] w-full flex-1 rounded-md border border-default-200 bg-white"
             />
-            <p className="text-center text-[11px] text-foreground/40">
+            <p className="text-center text-[11px] text-muted">
               移动端浏览器可能不允许内嵌 PDF，可
               <button
                 type="button"
@@ -775,7 +806,7 @@ export function FilePreviewPane({
               sandbox=""
               className="min-h-[50vh] w-full flex-1 rounded-md border border-default-200 bg-white"
             />
-            <p className="shrink-0 text-center text-[11px] text-foreground/40">
+            <p className="shrink-0 text-center text-[11px] text-muted">
               预览已禁用脚本，避免本地 HTML 调用本机接口；需要脚本的页面请切换「代码」查看源码
             </p>
           </div>
@@ -802,10 +833,10 @@ export function FilePreviewPane({
         )}
 
         {!loading && !error && kind === 'archive' && (
-          <div className="flex h-full flex-col items-center justify-center gap-3 text-foreground/60">
+          <div className="flex h-full flex-col items-center justify-center gap-3 text-foreground/70">
             <RiFileZipLine className="h-10 w-10" />
             <p className="text-sm">{name}</p>
-            <p className="text-xs text-foreground/40">压缩包暂不支持内容预览</p>
+            <p className="text-xs text-muted">压缩包暂不支持内容预览</p>
             {onExtract && (
               <Button
                 size="sm"
@@ -893,7 +924,7 @@ export function FilePreviewPane({
       </div>
 
       {needsText && (truncated || loadError) && !(kind === 'html' && htmlMode === 'preview') && (
-        <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-default-200 px-3 py-2 text-[11px] text-foreground/50">
+        <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-default-200 px-3 py-2.5 text-[11.5px] text-muted">
           {truncated && (
             <span>
               已加载 {formatSize(loadedBytes)} / {formatSize(totalSize)}
@@ -910,7 +941,7 @@ export function FilePreviewPane({
                 onPress={loadMore}
                 isDisabled={loadingMore || loadingAll}
               >
-                {loadingMore ? '加载中...' : '加载更多'}
+                {loadingMore ? '加载中…' : '加载更多'}
               </Button>
               <Button
                 size="sm"
@@ -933,15 +964,15 @@ export function FilePreviewPane({
       )}
 
       {count > 1 && (
-        <div className="flex shrink-0 items-center justify-between gap-2 border-t border-default-200 px-3 py-1.5">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-t border-default-200 px-2 py-1.5 sm:px-3">
           <Button size="sm" variant="ghost" isDisabled={!onPrev} onPress={onPrev}>
-            <RiArrowLeftLine className="h-4 w-4" /> 上一个标签
+            <RiArrowLeftLine className="h-4 w-4" aria-hidden /> 上一个
           </Button>
-          <span className="text-[10px] text-foreground/30">
+          <span className="font-mono text-[11px] text-muted">
             {position} / {count}
           </span>
           <Button size="sm" variant="ghost" isDisabled={!onNext} onPress={onNext}>
-            下一个标签 <RiArrowRightLine className="h-4 w-4" />
+            下一个 <RiArrowRightLine className="h-4 w-4" aria-hidden />
           </Button>
         </div>
       )}

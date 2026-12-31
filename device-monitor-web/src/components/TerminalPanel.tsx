@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Card, Button, Chip } from '@heroui/react';
+import {
+  RiAddLine,
+  RiClipboardLine,
+  RiCloseLine,
+  RiDeleteBinLine,
+  RiRefreshLine,
+} from '@remixicon/react';
 import { useTerminal, type TerminalActions, type TerminalStatus } from '../hooks/useTerminal';
 
 interface Session {
@@ -23,7 +29,7 @@ function statusLabel(status: TerminalStatus): string {
   }
 }
 
-function statusColor(status: TerminalStatus): 'success' | 'warning' | 'danger' | 'default' {
+function statusTone(status: TerminalStatus): 'success' | 'warning' | 'danger' | 'default' {
   switch (status) {
     case 'connected':
       return 'success';
@@ -49,6 +55,20 @@ function statusDot(status: TerminalStatus): string {
   }
 }
 
+/** 手机 / 平板快捷按键：直接向当前 PTY 发送控制序列 */
+const QUICK_KEYS: { label: string; seq: string; title: string }[] = [
+  { label: 'Esc', seq: '\x1b', title: 'Escape' },
+  { label: 'Tab', seq: '\t', title: 'Tab' },
+  { label: '^C', seq: '\x03', title: '中断 (Ctrl+C)' },
+  { label: '^D', seq: '\x04', title: '结束输入 (Ctrl+D)' },
+  { label: '^Z', seq: '\x1a', title: '挂起 (Ctrl+Z)' },
+  { label: '^L', seq: '\x0c', title: '清屏 (Ctrl+L)' },
+  { label: '↑', seq: '\x1b[A', title: '上一条历史' },
+  { label: '↓', seq: '\x1b[B', title: '下一条历史' },
+  { label: '←', seq: '\x1b[D', title: '光标左移' },
+  { label: '→', seq: '\x1b[C', title: '光标右移' },
+];
+
 interface TerminalSessionProps {
   sessionId: string;
   active: boolean;
@@ -62,16 +82,16 @@ interface TerminalSessionProps {
  */
 function TerminalSession({ sessionId, active, onStatus, onActions }: TerminalSessionProps) {
   const containerRef = useRef<HTMLDivElement>(null);
-  const { status, paste, clear, reconnect } = useTerminal(containerRef, active);
+  const { status, paste, clear, reconnect, send } = useTerminal(containerRef, active);
 
   useEffect(() => {
     onStatus(sessionId, status);
   }, [sessionId, status, onStatus]);
 
   useEffect(() => {
-    onActions(sessionId, { paste, clear, reconnect });
+    onActions(sessionId, { paste, clear, reconnect, send });
     return () => onActions(sessionId, null);
-  }, [sessionId, paste, clear, reconnect, onActions]);
+  }, [sessionId, paste, clear, reconnect, send, onActions]);
 
   return (
     <div
@@ -123,55 +143,68 @@ export function TerminalPanel({ fullPage = false }: TerminalPanelProps) {
   };
 
   const active = sessions.find((s) => s.id === activeId) ?? sessions[0];
+  const runAction = (name: 'paste' | 'clear' | 'reconnect') => {
+    actionsRef.current.get(activeId)?.[name]();
+  };
+  const sendQuick = (seq: string) => {
+    actionsRef.current.get(activeId)?.send(seq);
+  };
 
   return (
-    <Card
-      className={`flex flex-col overflow-hidden ${fullPage ? 'flex-1 min-h-0 h-full' : ''}`}
-      style={fullPage ? undefined : { height: '420px' }}
-    >
-      <div className="flex items-center gap-2 px-3 py-2 border-b border-default-200 flex-wrap shrink-0">
-        <span className="text-xs font-semibold text-foreground/70">Shell</span>
-        <Chip size="sm" color={statusColor(active.status)} variant="soft">
+    <div className="dm-term-shell" style={fullPage ? undefined : { height: '420px', flex: 'none' }}>
+      <div className="dm-term-head">
+        <span className="dm-panel__title">
+          <span className="dm-label">终端</span>
+        </span>
+        <span className={`dm-pill dm-pill--${statusTone(active.status)}`} role="status">
+          <span className={`h-1.5 w-1.5 rounded-full ${statusDot(active.status)}`} aria-hidden />
           {statusLabel(active.status)}
-        </Chip>
-        <div className="flex-1" />
-        <div className="flex items-center gap-1 overflow-x-auto max-w-[50%]">
+        </span>
+
+        <div className="dm-term-tabs" role="tablist" aria-label="终端会话">
           {sessions.map((s) => (
             <div
               key={s.id}
-              className={`text-xs rounded-md flex items-center whitespace-nowrap transition-colors ${
-                activeId === s.id
-                  ? 'bg-accent/15 text-accent font-medium'
-                  : 'text-foreground/50 hover:text-foreground/80 hover:bg-default-100'
-              }`}
+              role="presentation"
+              className="dm-term-tab"
+              aria-selected={activeId === s.id}
             >
               <button
                 type="button"
+                role="tab"
+                aria-selected={activeId === s.id}
                 onClick={() => setActiveId(s.id)}
-                className="pl-2 pr-1 py-1 flex items-center gap-1.5"
+                className="flex min-h-8 items-center gap-1.5"
               >
-                <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${statusDot(s.status)}`} />
+                <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${statusDot(s.status)}`} />
                 {s.title}
               </button>
               {sessions.length > 1 && (
                 <button
                   type="button"
                   aria-label={`关闭 ${s.title}`}
-                  className="pr-2 pl-0.5 py-1 opacity-50 hover:opacity-100"
+                  className="dm-term-tab__close"
                   onClick={() => closeSession(s.id)}
                 >
-                  ×
+                  <RiCloseLine className="h-3.5 w-3.5" aria-hidden />
                 </button>
               )}
             </div>
           ))}
         </div>
-        <Button size="sm" variant="ghost" onPress={addSession}>
-          + 新建
-        </Button>
+
+        <button
+          type="button"
+          className="dm-iconbtn dm-term-new"
+          onClick={addSession}
+          aria-label="新建终端会话"
+        >
+          <RiAddLine className="h-4 w-4" aria-hidden />
+          <span>新建</span>
+        </button>
       </div>
 
-      <div className="flex-1 min-h-0 relative bg-[#1e1e1e]">
+      <div className="dm-term-body">
         {sessions.map((s) => (
           <TerminalSession
             key={s.id}
@@ -183,23 +216,60 @@ export function TerminalPanel({ fullPage = false }: TerminalPanelProps) {
         ))}
       </div>
 
-      <div className="flex items-center gap-2 px-3 py-2 border-t border-default-200 shrink-0">
-        <Button size="sm" variant="ghost" onPress={() => actionsRef.current.get(activeId)?.paste()}>
-          粘贴
-        </Button>
-        <Button size="sm" variant="ghost" onPress={() => actionsRef.current.get(activeId)?.clear()}>
-          清屏
-        </Button>
-        {(active.status === 'disconnected' || active.status === 'exited') && (
-          <Button
-            size="sm"
-            variant="secondary"
-            onPress={() => actionsRef.current.get(activeId)?.reconnect()}
+      <div
+        className="dm-term-quickkeys dm-term-quickkeys--touch"
+        role="toolbar"
+        aria-label="快捷按键"
+      >
+        {QUICK_KEYS.map((k) => (
+          <button
+            key={k.label}
+            type="button"
+            className="dm-term-key"
+            title={k.title}
+            aria-label={k.title}
+            onClick={() => sendQuick(k.seq)}
           >
-            重连
-          </Button>
-        )}
+            {k.label}
+          </button>
+        ))}
       </div>
-    </Card>
+
+      <div className="dm-term-foot">
+        <button
+          type="button"
+          className="dm-term-key"
+          onClick={() => runAction('paste')}
+          aria-label="粘贴剪贴板内容"
+        >
+          <RiClipboardLine className="mr-1 h-3.5 w-3.5" aria-hidden />
+          粘贴
+        </button>
+        <button
+          type="button"
+          className="dm-term-key"
+          onClick={() => runAction('clear')}
+          aria-label="清屏"
+        >
+          <RiDeleteBinLine className="mr-1 h-3.5 w-3.5" aria-hidden />
+          清屏
+        </button>
+        {(active.status === 'disconnected' || active.status === 'exited') && (
+          <button
+            type="button"
+            className="dm-term-key"
+            onClick={() => runAction('reconnect')}
+            aria-label="重新连接终端"
+          >
+            <RiRefreshLine className="mr-1 h-3.5 w-3.5" aria-hidden />
+            重连
+          </button>
+        )}
+        <span className="ml-auto hidden items-center gap-2 font-mono text-[10.5px] text-muted sm:flex">
+          <span className="dm-live" aria-hidden />
+          会话常驻 · 切换页面不中断
+        </span>
+      </div>
+    </div>
   );
 }

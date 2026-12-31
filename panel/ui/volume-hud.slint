@@ -1,4 +1,5 @@
-// iOS 风格音量浮窗：屏幕亮时随音量键短暂出现（竖向胶囊 + 底部扬声器/读数徽章）。
+// 台面仪表音量浮窗：屏幕亮时随音量键短暂出现。
+// 窄幅竖向量表与主面板共用阶梯刻度、发丝框和单色主墨语汇；不画实底胶囊。
 // 纯展示组件：没有 TouchArea，不拦截触摸；显隐由 Rust 写 Ui.volume-visible，presence 负责淡入淡出。
 import { Theme } from "theme.slint";
 
@@ -11,126 +12,148 @@ export component VolumeHud inherits Rectangle {
     background: transparent;
 
     property <float> pct: Math.max(0.0, Math.min(root.level, 100.0));
-    property <length> pill-x: 24px;
-    property <length> pill-y: 128px;
-    property <length> pill-w: 64px;
-    property <length> pill-h: 208px;
-    property <length> pad: 7px;
-    property <length> inner-w: root.pill-w - root.pad * 2;
-    property <length> inner-h: root.pill-h - root.pad * 2;
-    property <length> fill-h: root.inner-h * root.pct / 100.0;
-    property <length> badge-y: root.pill-y + root.pill-h + 12px;
-    property <color> panel-bg: Theme.card-alt.with-alpha(0.96);
+    property <color> ink: root.muted ? Theme.muted : Theme.emphasis;
+    property <length> plate-x: 10px;
+    property <length> plate-y: 128px;
+    property <length> plate-w: 36px;
+    property <length> plate-h: 138px;
+    property <length> gauge-y: 43px;
+    property <length> gauge-h: 67px;
+    property <length> fill-h: root.gauge-h * root.pct / 100.0;
 
     opacity: root.presence;
 
-    // 竖向胶囊：轨道 + 自下而上的填充（滑动过渡模拟 iOS 音量条）
     Rectangle {
-        x: root.pill-x;
-        y: root.pill-y + (1.0 - root.presence) * 10px;
-        width: root.pill-w;
-        height: root.pill-h;
-        border-radius: root.pill-w / 2;
-        background: root.panel-bg;
+        x: root.plate-x - (1.0 - root.presence) * 8px;
+        y: root.plate-y;
+        width: root.plate-w;
+        height: root.plate-h;
+        border-radius: 3px;
+        // 不透明底避免下方大号读数透出干扰刻度
+        background: Theme.card-alt;
         border-width: 1px;
         border-color: Theme.border;
+        animate x {
+            duration: 160ms;
+            easing: ease-out;
+        }
+
+        // 读数：等宽数字；静音时沿用中文状态文案并切回正文字体
+        Text {
+            x: 2px;
+            y: 11px;
+            width: parent.width - 4px;
+            height: 17px;
+            text: root.label;
+            font-size: root.muted ? 9px : 11px;
+            font-weight: 700;
+            font-family: root.muted ? Theme.font-body : Theme.font-mono;
+            color: root.ink;
+            horizontal-alignment: TextHorizontalAlignment.center;
+            vertical-alignment: TextVerticalAlignment.center;
+        }
 
         Rectangle {
-            x: root.pad;
-            y: root.pad;
-            width: root.inner-w;
-            height: root.inner-h;
-            border-radius: root.inner-w / 2;
-            background: Theme.track.with-alpha(0.65);
+            x: 8px;
+            y: 33px;
+            width: parent.width - 16px;
+            height: 1px;
+            background: Theme.border;
+        }
+
+        // 11 档刻度：每 20% 为长刻线，其余为短刻线
+        for i in 11: Rectangle {
+            x: 9px;
+            y: root.gauge-y + (10 - i) * root.gauge-h / 10.0;
+            width: Math.mod(i, 5) == 0 ? 7px : 4px;
+            height: 1px;
+            background: Theme.muted.with-alpha(Math.mod(i, 5) == 0 ? 0.48 : 0.24);
+        }
+
+        // 竖向主墨填充轨：5% 步进也能连续看出变化
+        Rectangle {
+            x: 18px;
+            y: root.gauge-y;
+            width: 4px;
+            height: root.gauge-h;
+            border-radius: 1px;
+            background: Theme.track.with-alpha(0.8);
         }
         Rectangle {
-            x: root.pad;
-            y: root.pill-h - root.pad - self.height;
-            width: root.inner-w;
+            x: 18px;
+            y: root.gauge-y + root.gauge-h - self.height;
+            width: 4px;
             height: root.fill-h;
-            border-radius: Math.min(root.inner-w / 2, self.height / 2);
-            background: Theme.emphasis;
+            border-radius: 1px;
+            background: root.ink;
             animate height {
-                duration: 140ms;
+                duration: 130ms;
                 easing: ease-out;
             }
             animate y {
-                duration: 140ms;
+                duration: 130ms;
                 easing: ease-out;
             }
         }
-    }
-
-    // 扬声器 + 读数徽章：实底小胶囊避免与下方页面文字叠在一起看不清
-    Rectangle {
-        x: root.pill-x + root.pill-w / 2 - 46px;
-        y: root.badge-y + (1.0 - root.presence) * 10px;
-        width: 92px;
-        height: 34px;
-        border-radius: 17px;
-        background: root.panel-bg;
-        border-width: 1px;
-        border-color: Theme.border;
-
-        // 喇叭本体 + 两条声波；静音时压灰并加斜杠
-        Path {
-            x: 8px;
-            y: 4px;
-            width: 30px;
-            height: 26px;
-            fit: ImageFit.preserve;
-            commands: "M 3 9 L 8 9 L 14 4 L 14 22 L 8 17 L 3 17 Z";
-            fill: root.muted ? Theme.muted : Theme.emphasis;
+        // 右侧 2px 水平游标，强调当前液位
+        Rectangle {
+            x: 24px;
+            y: root.gauge-y + root.gauge-h - root.fill-h - 1px;
+            width: 5px;
+            height: 2px;
+            border-radius: 1px;
+            background: root.ink;
+            animate y {
+                duration: 130ms;
+                easing: ease-out;
+            }
         }
-        if !root.muted : Path {
-            x: 8px;
-            y: 4px;
-            width: 30px;
-            height: 26px;
+
+        // 扬声器：低音量一声波、中高音量两声波；静音时压灰并加斜杠
+        Path {
+            x: 10px;
+            y: 116px;
+            width: 17px;
+            height: 14px;
             fit: ImageFit.preserve;
-            commands: "M 17 9 A 5.5 5.5 0 0 1 17 17";
-            stroke: Theme.emphasis;
-            stroke-width: 1.8px;
+            commands: "M 1 4.5 L 4 4.5 L 7.2 2 L 7.2 11 L 4 8.5 L 1 8.5 Z";
+            fill: root.ink;
+        }
+        if !root.muted && root.pct >= 1.0 : Path {
+            x: 10px;
+            y: 116px;
+            width: 17px;
+            height: 14px;
+            fit: ImageFit.preserve;
+            commands: "M 9.2 5 A 2.6 2.6 0 0 1 9.2 8";
+            stroke: root.ink;
+            stroke-width: 1.2px;
             stroke-line-cap: round;
             fill: transparent;
         }
-        if !root.muted : Path {
-            x: 8px;
-            y: 4px;
-            width: 30px;
-            height: 26px;
+        if !root.muted && root.pct >= 50.0 : Path {
+            x: 10px;
+            y: 116px;
+            width: 17px;
+            height: 14px;
             fit: ImageFit.preserve;
-            commands: "M 19.5 6 A 9.5 9.5 0 0 1 19.5 20";
-            stroke: Theme.emphasis;
-            stroke-width: 1.8px;
+            commands: "M 10.8 3.2 A 4.7 4.7 0 0 1 10.8 9.8";
+            stroke: root.ink;
+            stroke-width: 1.2px;
             stroke-line-cap: round;
             fill: transparent;
         }
         if root.muted : Path {
-            x: 8px;
-            y: 4px;
-            width: 30px;
-            height: 26px;
+            x: 10px;
+            y: 116px;
+            width: 17px;
+            height: 14px;
             fit: ImageFit.preserve;
-            commands: "M 4 4 L 25 22";
+            commands: "M 2 2 L 11.5 11";
             stroke: Theme.muted;
-            stroke-width: 2px;
+            stroke-width: 1.5px;
             stroke-line-cap: round;
             fill: transparent;
-        }
-
-        Text {
-            x: 40px;
-            y: Theme.text-nudge;
-            width: 48px;
-            height: 100%;
-            text: root.label;
-            font-size: 11px;
-            font-weight: 700;
-            font-family: Theme.font-mono;
-            color: root.muted ? Theme.muted : Theme.fg;
-            horizontal-alignment: TextHorizontalAlignment.left;
-            vertical-alignment: TextVerticalAlignment.center;
         }
     }
 }

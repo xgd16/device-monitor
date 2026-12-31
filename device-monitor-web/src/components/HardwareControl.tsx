@@ -5,6 +5,8 @@ import { Panel } from './Panel';
 import {
   fetchHardware,
   setFlashlight,
+  setFrontFlashTorch,
+  strobeFrontFlash,
   setBrightness,
   setScreenPower,
   vibrate,
@@ -30,6 +32,16 @@ import {
 
 interface HardwareState {
   flashlight: { white_on: boolean; yellow_on: boolean; max_brightness: number };
+  front_flash: {
+    available: boolean;
+    torch_on: boolean;
+    torch_brightness: number;
+    max_torch_brightness: number;
+    flash_brightness: number;
+    max_flash_brightness: number;
+    flash_timeout_ms: number;
+    max_flash_timeout_ms: number;
+  };
   status_led: {
     on: boolean;
     brightness: number;
@@ -59,6 +71,13 @@ interface HardwareState {
     wired_max_ua: number;
     wireless_max_ua: number;
     charge_mode: string;
+    usb_type_now?: string;
+    protocol_label?: string;
+    pd_supported?: boolean;
+    pd_version?: string;
+    pd_voltage_uv?: number;
+    pd_current_ua?: number;
+    pd_power_w?: number;
   };
   wifi_power_save: { enabled: boolean; iface: string };
   speaker: {
@@ -72,6 +91,16 @@ interface HardwareState {
 
 const BRIGHTNESS_PRESETS = [0, 25, 50, 75, 100];
 const SPEAKER_PRESETS = [0, 25, 50, 75, 100];
+
+function chargingProtocolSummary(charging: HardwareState['charging']): string {
+  const label = charging.protocol_label?.trim();
+  if (!label) return charging.usb_type_now?.trim() ?? '';
+  const nominalPower =
+    charging.pd_power_w && charging.pd_power_w > 0.05
+      ? ` · ${charging.pd_power_w.toFixed(0)}W`
+      : '';
+  return `${label}${nominalPower}`;
+}
 
 const CHARGE_PRESETS: { label: string; ua: number; wiredOnly?: boolean }[] = [
   { label: '不限', ua: 0 },
@@ -164,7 +193,7 @@ function Slider({
         value={value}
         disabled={disabled}
         onChange={(e) => onChange(Number(e.target.value))}
-        className="h-1 flex-1 accent-accent disabled:opacity-40"
+        className="min-w-0 flex-1 accent-accent disabled:opacity-40"
       />
       <span className="w-14 shrink-0 text-right font-mono text-xs tabular-nums">{display}</span>
     </div>
@@ -177,6 +206,8 @@ export function HardwareControl({ className }: { className?: string }) {
   const [activeVibe, setActiveVibe] = useState<string | null>(null);
   const [customMs, setCustomMs] = useState(300);
   const [customStrong, setCustomStrong] = useState(80);
+  const [frontFlashPct, setFrontFlashPct] = useState(50);
+  const [frontFlashTimeoutMs, setFrontFlashTimeoutMs] = useState(500);
   const [memResult, setMemResult] = useState<{
     freed_mb: number;
     before: { free_mb: number; available_mb: number };
@@ -202,6 +233,28 @@ export function HardwareControl({ className }: { className?: string }) {
     setLoading(`flash-${led}`);
     try {
       await setFlashlight(led, on);
+      refresh();
+    } catch {
+      /* 轮询会纠正显示状态 */
+    }
+    setLoading(null);
+  };
+
+  const handleFrontFlashTorch = async (brightness: number) => {
+    setLoading('front-torch');
+    try {
+      await setFrontFlashTorch(brightness);
+      refresh();
+    } catch {
+      /* 轮询会纠正显示状态 */
+    }
+    setLoading(null);
+  };
+
+  const handleFrontFlashStrobe = async (brightness: number, timeoutMs: number) => {
+    setLoading('front-strobe');
+    try {
+      await strobeFrontFlash(brightness, timeoutMs);
       refresh();
     } catch {
       /* 轮询会纠正显示状态 */
@@ -368,19 +421,31 @@ export function HardwareControl({ className }: { className?: string }) {
     setLoading(null);
   };
 
-  const gridCls = `grid items-stretch gap-3 xl:gap-4 md:grid-cols-2 ${className ?? ''}`;
+  const gridCls = `grid grid-cols-1 items-stretch gap-2.5 md:grid-cols-2 md:gap-3 xl:gap-4 ${className ?? ''}`;
 
   if (!hw) {
     return (
       <div className={gridCls}>
         <Panel label="硬件控制" index={14}>
-          <span className="font-mono text-sm opacity-30">加载硬件状态...</span>
+          <span className="font-mono text-sm opacity-30">加载硬件状态…</span>
         </Panel>
       </div>
     );
   }
 
   const activeChargeUa = hw.charging.target_current_max_ua || hw.charging.current_max_ua;
+  const chargingConnected =
+    hw.charging.charge_source === 'wired' || hw.charging.charge_source === 'wireless';
+  const protocolSummary = chargingConnected ? chargingProtocolSummary(hw.charging) : '';
+  const frontTorchMax = Math.max(1, hw.front_flash.max_torch_brightness);
+  const frontTorchPct = Math.round((hw.front_flash.torch_brightness / frontTorchMax) * 100);
+  const frontFlashMax = Math.max(1, hw.front_flash.max_flash_brightness);
+  const frontFlashBrightness = Math.max(
+    1,
+    Math.min(frontFlashMax, Math.round((frontFlashMax * frontFlashPct) / 100)),
+  );
+  const frontFlashMaxTimeout = Math.max(50, hw.front_flash.max_flash_timeout_ms || 1280);
+  const frontFlashTimeout = Math.min(frontFlashTimeoutMs, frontFlashMaxTimeout);
   const btn = 'font-mono';
 
   return (
@@ -425,10 +490,118 @@ export function HardwareControl({ className }: { className?: string }) {
         <Note>白色与黄色双色温 LED，可独立开关</Note>
       </Panel>
 
+      {/* 前置闪光灯 */}
+      <Panel
+        label="前置闪光灯"
+        index={15}
+        hint={
+          !hw.front_flash.available ? (
+            <Chip size="sm" color="default" variant="secondary">
+              不可用
+            </Chip>
+          ) : (
+            <Chip
+              size="sm"
+              color={hw.front_flash.torch_on ? 'success' : 'default'}
+              variant="secondary"
+            >
+              {hw.front_flash.torch_on ? '常亮' : '关闭'}
+            </Chip>
+          )
+        }
+      >
+        {hw.front_flash.available ? (
+          <>
+            <div className="flex items-center gap-3">
+              <span
+                className="inline-block size-3 shrink-0 rounded-full border-2 border-default-300 bg-white transition-opacity"
+                style={{
+                  opacity: hw.front_flash.torch_on ? 1 : 0.2,
+                  boxShadow: hw.front_flash.torch_on ? '0 0 10px #ffffff' : undefined,
+                }}
+              />
+              <span className="font-mono text-sm">front-flash</span>
+              <span className="ml-auto font-mono text-[10px] opacity-30">
+                {hw.front_flash.torch_brightness}/{hw.front_flash.max_torch_brightness}
+              </span>
+            </div>
+            <Slider
+              label="常亮"
+              min={0}
+              max={hw.front_flash.max_torch_brightness}
+              value={hw.front_flash.torch_brightness}
+              disabled={loading === 'front-torch'}
+              onChange={handleFrontFlashTorch}
+              display={`${frontTorchPct}%`}
+            />
+            <div className="flex gap-2">
+              {BRIGHTNESS_PRESETS.map((pct) => {
+                const raw = Math.round((hw.front_flash.max_torch_brightness * pct) / 100);
+                const active = hw.front_flash.torch_brightness === raw;
+                return (
+                  <Button
+                    key={pct}
+                    size="sm"
+                    variant={active ? 'secondary' : 'ghost'}
+                    isDisabled={loading === 'front-torch'}
+                    onPress={() => handleFrontFlashTorch(raw)}
+                    className={`${btn} flex-1 text-xs`}
+                  >
+                    {pct === 0 ? '关' : `${pct}%`}
+                  </Button>
+                );
+              })}
+            </div>
+            <div className="dm-inset flex flex-col gap-2.5 p-3">
+              <div className="flex items-center justify-between font-mono text-[10px]">
+                <span className="opacity-50">闪光一次</span>
+                <span className="opacity-30">
+                  {frontFlashBrightness}/{hw.front_flash.max_flash_brightness}
+                </span>
+              </div>
+              <Slider
+                label="亮度"
+                min={1}
+                max={100}
+                value={frontFlashPct}
+                disabled={loading === 'front-strobe'}
+                onChange={setFrontFlashPct}
+                display={`${frontFlashPct}%`}
+              />
+              <Slider
+                label="时长"
+                min={50}
+                max={frontFlashMaxTimeout}
+                step={50}
+                value={frontFlashTimeout}
+                disabled={loading === 'front-strobe'}
+                onChange={setFrontFlashTimeoutMs}
+                display={`${frontFlashTimeout}ms`}
+              />
+              <Button
+                size="sm"
+                variant="secondary"
+                isDisabled={loading === 'front-strobe'}
+                onPress={() => handleFrontFlashStrobe(frontFlashBrightness, frontFlashTimeout)}
+                className={`${btn} text-xs`}
+              >
+                {loading === 'front-strobe' ? '闪光中...' : '闪一下'}
+              </Button>
+            </div>
+            <Note>
+              常亮 0–{hw.front_flash.max_torch_brightness} 级；单次闪光亮度 {frontFlashBrightness}
+              、时长 {frontFlashTimeout}ms（最长 {frontFlashMaxTimeout}ms）
+            </Note>
+          </>
+        ) : (
+          <span className="font-mono text-sm opacity-30">未检测到 front-flash 设备</span>
+        )}
+      </Panel>
+
       {/* 状态灯 */}
       <Panel
         label="状态灯"
-        index={15}
+        index={16}
         hint={
           <Chip size="sm" color={hw.status_led.on ? 'success' : 'default'} variant="secondary">
             {hw.status_led.on ? 'ON' : 'OFF'}
@@ -483,7 +656,7 @@ export function HardwareControl({ className }: { className?: string }) {
       {/* 充电电流 */}
       <Panel
         label="充电电流"
-        index={16}
+        index={17}
         hint={
           <>
             {hw.charging.charge_mode === 'power_only' && (
@@ -502,6 +675,15 @@ export function HardwareControl({ className }: { className?: string }) {
             >
               {chargeSourceLabel(hw.charging.charge_source)}
             </Chip>
+            {chargingConnected && hw.charging.protocol_label && (
+              <Chip
+                size="sm"
+                color={hw.charging.pd_voltage_uv ? 'accent' : 'default'}
+                variant="secondary"
+              >
+                {hw.charging.protocol_label}
+              </Chip>
+            )}
           </>
         }
       >
@@ -545,6 +727,15 @@ export function HardwareControl({ className }: { className?: string }) {
             )}
         </div>
 
+        {protocolSummary && (
+          <div className="dm-inset flex items-center justify-between gap-2 px-2.5 py-1.5 font-mono text-[10px]">
+            <span className="opacity-50">充电协议</span>
+            <span className={hw.charging.pd_voltage_uv ? 'text-accent' : ''}>
+              {protocolSummary}
+            </span>
+          </div>
+        )}
+
         <div className="flex flex-wrap gap-2">
           {CHARGE_PRESETS.map((p) => {
             const wirelessLimited = hw.charging.charge_source === 'wireless' && p.wiredOnly;
@@ -563,20 +754,13 @@ export function HardwareControl({ className }: { className?: string }) {
             );
           })}
         </div>
-        <Note>
-          有线最大 18W · 无线最大 10W · 仅供电时挂起电池充电
-          {hw.charging.charge_source === 'wired' && hw.charging.usb_type
-            ? ` · ${hw.charging.usb_type}`
-            : hw.charging.charge_source === 'wireless'
-              ? ' · 无线 Qi'
-              : ''}
-        </Note>
+        <Note>有线最大 18W · 无线最大 10W · 仅供电时挂起电池充电</Note>
       </Panel>
 
       {/* WiFi 省电 */}
       <Panel
         label="WiFi 省电"
-        index={17}
+        index={18}
         hint={
           <Chip
             size="sm"
@@ -606,7 +790,7 @@ export function HardwareControl({ className }: { className?: string }) {
       {/* 屏幕 */}
       <Panel
         label="屏幕"
-        index={18}
+        index={19}
         hint={
           <Chip size="sm" color={hw.screen_on ? 'success' : 'default'} variant="secondary">
             {hw.screen_on ? '亮屏' : '息屏'}
@@ -657,7 +841,7 @@ export function HardwareControl({ className }: { className?: string }) {
       {/* 扬声器 */}
       <Panel
         label="扬声器"
-        index={19}
+        index={20}
         hint={
           <>
             {hw.speaker.muted && (
@@ -726,7 +910,7 @@ export function HardwareControl({ className }: { className?: string }) {
             onPress={handleSpeakerTest}
             className={`${btn} flex-1 text-xs`}
           >
-            {loading === 'speaker-test' ? '播放中...' : '测试音'}
+            {loading === 'speaker-test' ? '播放中…' : '测试音'}
           </Button>
         </div>
       </Panel>
@@ -734,7 +918,7 @@ export function HardwareControl({ className }: { className?: string }) {
       {/* 振动马达 */}
       <Panel
         label="振动马达"
-        index={20}
+        index={21}
         hint={
           activeVibe && hw.vibrating ? (
             <Button
@@ -805,7 +989,7 @@ export function HardwareControl({ className }: { className?: string }) {
       </Panel>
 
       {/* 系统工具 */}
-      <Panel label="系统工具" index={21}>
+      <Panel label="系统工具" index={22}>
         <div className="flex flex-1 flex-col items-center justify-center gap-3 py-2">
           <Button
             size="md"
@@ -814,7 +998,7 @@ export function HardwareControl({ className }: { className?: string }) {
             onPress={handleClearMemory}
             className={`${btn} text-sm`}
           >
-            {loading === 'clear-mem' ? '清理中...' : '一键清理内存'}
+            {loading === 'clear-mem' ? '清理中…' : '一键清理内存'}
           </Button>
           {memResult ? (
             <div className="flex flex-col items-center gap-1.5">

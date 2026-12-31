@@ -36,7 +36,7 @@
 | 内存 | 物理内存 / Swap 用量与使用率 |
 | 磁盘 | 分区容量、inode、I/O 统计、设备类型 |
 | 温度 | 遍历 `/sys/class/thermal` 全部传感器 |
-| 电池 | 电量、充放电状态、电压/电流/功率/温度、预估剩余时间；USB / 无线 / 未充电三态；学习实际充电上限并计算健康度 |
+| 电池 | 电量、充放电状态、电压/电流/功率/温度、预估剩余时间；USB / 无线 / 未充电三态；充电协议（USB PD / QC 3.0 / DCP 等）；学习实际充电上限并计算健康度 |
 | 网络 | 网卡状态、IP、累计流量与实时速率；WiFi / 蓝牙详情；GPS 开关与定位状态；热点（`perseus-hotspot`）开关、状态与客户端租约 |
 | 代理（mihomo） | 控制器状态、版本、模式、TUN、当前节点与链路、选择方式、连接数、累计流量、订阅更新时间；物理屏可切换运行模式与节点、一键测试全组延迟 |
 | AI 网关 | XTokenHub 服务状态（`systemctl is-active xtokenhub`） |
@@ -49,6 +49,7 @@
 | 功能 | 实现方式 |
 |------|----------|
 | 手电筒（白/黄 LED） | sysfs `/sys/class/leds/*:flash/brightness` |
+| 前置闪光灯 | sysfs `/sys/class/leds/front-flash/`（`brightness` 常亮，`flash_brightness` + `flash_timeout` + `flash_strobe` 单次闪光） |
 | 屏幕亮度 | sysfs 背光节点 |
 | 屏幕开关 | sysfs `bl_power`（熄屏时同步停触摸与面板渲染） |
 | 状态 LED | sysfs `/sys/class/leds/white:status/brightness`；支持开关、亮度与 CPU 使用率联动 |
@@ -86,7 +87,7 @@ Web 端「NFC」页调用设备 NFC 控制器（Mi Mix 3 为 NXP PN80T，i2c `3-
 - **唯一物理显示**：`panel/`（Slint 1.18 + Skia Vulkan，linuxkms 直驱 DRM，libinput 触摸，固定竖屏 540×1170 逻辑分辨率）。主界面横向 3 页：**系统监控 / Token 用量 / 时钟**。
 - **功能抽屉**：底栏上滑打开 3 列 App 宫格，内置 **设置**、**终端**、**文件** 三个 App；统一 `PanelApp` 接口 + `REGISTRY` 注册表，新增 App 只需实现接口并注册。
 - **公共自绘键盘**：终端、WiFi 密码框、文件输入页共用一套数据驱动键盘（terminal / password / input 三种变体），支持轻震、滑出取消、长按连发、长按候选、Shift 锁定、Ctrl/Alt 粘滞与 Fn 层。
-- **按键**：电源键单击 = 熄屏/亮屏；双击 = 切换白光/黄光手电筒。音量上/下 = 调整默认输出 sink 音量（`wpctl`，5% 步进，长按连发，音量上解除静音）；屏幕亮着时面板左上角短暂显示 iOS 风格音量浮窗（竖向音量条 + 扬声器/百分比徽章，约 1.6s 淡出），熄屏时只调音量不更新 UI。监听在 `panel/src/volume.rs`（按 `capabilities/key` 位图自动发现音量键设备，跳过耳机孔伪设备），浮窗在 `panel/ui/volume-hud.slint`；macOS 预览可用 `--demo --volume-hud 62` 常显查看。
+- **按键**：电源键单击 = 熄屏/亮屏；双击 = 切换白光/黄光手电筒。音量上/下 = 调整默认输出 sink 音量（`wpctl`，5% 步进，长按连发，音量上解除静音）；屏幕亮着时面板左上角短暂显示窄幅台面仪表音量浮窗（36×138 竖向量表 + 等宽百分比读数，约 1.6s 淡出），熄屏时只调音量不更新 UI。监听在 `panel/src/volume.rs`（按 `capabilities/key` 位图自动发现音量键设备，跳过耳机孔伪设备），浮窗在 `panel/ui/volume-hud.slint`；macOS 预览可用 `--demo --volume-hud 62` 常显查看。
 
 ### 其他
 
@@ -301,14 +302,18 @@ sudo apt-get install -y pkg-config libfontconfig1-dev libgbm-dev libudev-dev \
 
 - 电池：`/sys/class/power_supply/qcom-battery/`
 - 充电器：`/sys/class/power_supply/pmi8998-charger/`
+- USB PD：`/sys/class/typec/port*-partner/`（支持标记）与 `/sys/class/power_supply/tcpm-source-psy-*/`（revision 与当前合约）
 - 无线充电：`/sys/class/power_supply/idt/`（`present` / `online`）
 - 背光：`/sys/class/backlight/ae94000.dsi.0/`
 - 手电筒：`/sys/class/leds/white:flash`、`yellow:flash`
+- 前置闪光灯：`/sys/class/leds/front-flash/`（`brightness` 常亮 0–255、`flash_brightness`、`flash_timeout`（µs）、`flash_strobe`）
 - 状态 LED：`/sys/class/leds/white:status`
 
 移植到其它设备时需调整 `src/collector/battery.rs`、`src/collector/charge.rs`、`src/collector/hardware.rs` 中的 sysfs 路径。
 
 **充电三态**：无线充电没有 udev 事件可监听，`qcom-battery/status` 可能一直报 `Discharging`，`pmi8998-charger/online` 只代表 USB 输入。因此 `src/collector/charge.rs` 单独启动 1 秒采样线程读取 `idt/present` + `idt/online`，连续 2 次采样一致才发布（debounce 滤掉线圈抖动），统一成 `USB 充电 / 无线充电 / 未充电` 三态（同时在线按 USB 算）。`idt` 节点不存在时静默降级为「未充电」。
+
+**充电协议**：USB 有线优先读取 Type-C port/partner 与 TCPM source power supply，显示 `PD 版本 · 合约电压/电流`（如 `PD 3.0 · 9V/2A`）；无 PD 合约时沿用 `usb_type` 与 HVDCP 日志识别 QC 2.0/3.0、SDP、DCP、CDP。PMIC 的 `current_max` 是用户可调输入限流，不会当作 PD 合约电流。
 
 **触摸驱动**：`stmfts` 使用 `patches/stmfts5-sense-on-and-vendor-reset.patch`（内核侧，不在本仓库构建）：`input_open` / `resume` 补发 `MS_MT_SENSE_ON (0x93)`，`configure` 轮询 `CONTROLLER_READY`，`power_on` 先拉复位再上电。
 
@@ -501,6 +506,7 @@ sudo ./setup-permissions.sh
 脚本对以下节点执行 `chmod 666`（缺失时跳过）：
 
 - 手电筒 LED：`white:flash/brightness`、`yellow:flash/brightness`
+- 前置闪光灯：`front-flash/brightness`、`flash_brightness`、`flash_timeout`、`flash_strobe`
 - 状态 LED：`white:status/brightness`
 - 背光：`ae94000.dsi.0/brightness`、`bl_power`
 - 充电：`pmi8998-charger/current_max`、`status`
@@ -606,8 +612,10 @@ sudo ./test_vibrate 500   # 振动 500ms
 
 | 方法 | 路径 | 请求体 | 说明 |
 |------|------|--------|------|
-| GET | `/api/hardware` | — | 当前硬件状态（手电筒、状态 LED、CPU 联动、亮度、屏幕、充电三态、GPU、WiFi 省电、扬声器） |
+| GET | `/api/hardware` | — | 当前硬件状态（手电筒、前置闪光灯、状态 LED、CPU 联动、亮度、屏幕、充电三态与 PD/QC 协议合约、GPU、WiFi 省电、扬声器） |
 | POST | `/api/hardware/flashlight` | `{ "led": "white", "on": true }` | 手电筒 |
+| POST | `/api/hardware/front-flash/torch` | `{ "on": true }` 或 `{ "brightness": 128 }`（0 关闭，最大 255） | 前置闪光灯常亮 |
+| POST | `/api/hardware/front-flash/strobe` | `{ "brightness": 375000, "timeout_ms": 500 }` | 前置闪光灯闪一下 |
 | POST | `/api/hardware/brightness` | `{ "percent": 80 }` | 屏幕亮度 0–100 |
 | POST | `/api/hardware/screen` | `{ "on": true }` | 屏幕背光开关 |
 | POST | `/api/hardware/screen/toggle` | — | 切换屏幕背光 |

@@ -17,6 +17,7 @@ interface SystemStatusCardProps {
   data: SystemOverview;
   processes: ProcessInfo[];
   netSpeed: Record<string, { rx: number; tx: number }>;
+  className?: string;
 }
 
 function fmtSpeed(bps: number) {
@@ -50,7 +51,7 @@ function proxyNodeLabel(info: MihomoInfo) {
   return label && label !== name ? `${label} · ${name}` : name;
 }
 
-export function SystemStatusCard({ data, processes, netSpeed }: SystemStatusCardProps) {
+export function SystemStatusCard({ data, processes, netSpeed, className }: SystemStatusCardProps) {
   const [hw, setHw] = useState<{
     screen_on: boolean;
     charging: {
@@ -62,6 +63,8 @@ export function SystemStatusCard({ data, processes, netSpeed }: SystemStatusCard
       charge_source: string;
       usb_type: string;
       charge_mode: string;
+      protocol_label?: string;
+      pd_voltage_uv?: number;
     };
     wifi_power_save: { enabled: boolean };
   } | null>(null);
@@ -153,7 +156,7 @@ export function SystemStatusCard({ data, processes, netSpeed }: SystemStatusCard
           <Button
             size="sm"
             variant="secondary"
-            className="h-5 min-h-5 px-1.5 text-[10px]"
+            className="h-7 min-h-7 px-2 text-[10.5px]"
             isDisabled={subUpdating}
             onPress={async () => {
               setSubUpdating(true);
@@ -166,7 +169,7 @@ export function SystemStatusCard({ data, processes, netSpeed }: SystemStatusCard
               }
             }}
           >
-            {subUpdating ? '更新中' : '更新'}
+            {subUpdating ? '更新中…' : '更新'}
           </Button>
         </span>
       </span>
@@ -188,7 +191,7 @@ export function SystemStatusCard({ data, processes, netSpeed }: SystemStatusCard
       {
         label: '充电',
         value: (
-          <span className="flex items-center gap-2 font-mono text-[11px]">
+          <span className="flex flex-wrap items-center justify-end gap-x-2 gap-y-1 font-mono text-[11px]">
             <Chip
               size="sm"
               color={
@@ -205,6 +208,16 @@ export function SystemStatusCard({ data, processes, netSpeed }: SystemStatusCard
                 仅供电
               </Chip>
             )}
+            {(hw.charging.charge_source === 'wired' || hw.charging.charge_source === 'wireless') &&
+              hw.charging.protocol_label && (
+                <span
+                  className={
+                    hw.charging.pd_voltage_uv ? 'text-[10px] text-accent' : 'text-[10px] opacity-50'
+                  }
+                >
+                  {hw.charging.protocol_label}
+                </span>
+              )}
             <span className="opacity-40">
               {fmtChargeUa(hw.charging.target_current_max_ua || hw.charging.current_max_ua)}
             </span>
@@ -234,7 +247,7 @@ export function SystemStatusCard({ data, processes, netSpeed }: SystemStatusCard
     <Panel
       label="系统状态"
       index={12}
-      className="h-full"
+      className={`h-full ${className ?? ''}`}
       hint={<span>{data.process_count} 进程</span>}
       bodyClassName="gap-3"
     >

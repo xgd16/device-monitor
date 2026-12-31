@@ -9,6 +9,7 @@ import type { BatteryInfo } from '../types';
 
 interface BatteryCardProps {
   battery: BatteryInfo;
+  className?: string;
 }
 
 function fmtTime(mins: number): string {
@@ -52,7 +53,7 @@ function batteryMeta(battery: BatteryInfo): { powerLabel: string; timeText: stri
   return { powerLabel, timeText };
 }
 
-export function BatteryCard({ battery }: BatteryCardProps) {
+export function BatteryCard({ battery, className }: BatteryCardProps) {
   const displayPct = batteryDisplayCapacity(battery);
   const color = percentColor(100 - displayPct);
   const statusText = batteryStatusLabel(battery.status, battery);
@@ -75,6 +76,7 @@ export function BatteryCard({ battery }: BatteryCardProps) {
     <Panel
       label="电池"
       index={5}
+      className={`h-full ${className ?? ''}`}
       hint={
         <>
           {capacityHint && <span>{capacityHint}</span>}

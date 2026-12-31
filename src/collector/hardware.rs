@@ -1,7 +1,7 @@
 //! 硬件控制模块
 //!
 //! 通过 sysfs 节点控制设备硬件：
-//! - 手电筒 LED（white/yellow）、状态灯（white:status）
+//! - 手电筒 LED（white/yellow）、前置闪光灯（front-flash）、状态灯（white:status）
 //! - 屏幕亮度与背光开关
 //! - 振动马达（调用外部 `vibrate` 命令或 ioctl）
 //! - 充电电流上限、GPU 频率上限、WiFi 省电模式
@@ -12,7 +12,7 @@ use super::charge::{self, ChargeSource};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::os::unix::io::AsRawFd;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HardwareState {
     pub flashlight: FlashlightState,
+    pub front_flash: FrontFlashState,
     pub status_led: StatusLedState,
     pub cpu_status_led_link: CpuStatusLedLinkState,
     pub brightness: BrightnessState,
@@ -42,6 +43,24 @@ pub struct FlashlightState {
     pub yellow_on: bool,
     pub yellow_brightness: u32,
     pub max_brightness: u32,
+}
+
+/// 前置闪光灯（front-flash）状态。
+///
+/// - 常亮/手电筒：`brightness`（0–max_brightness）
+/// - 单次闪光：`flash_brightness` + `flash_timeout`（µs）+ `flash_strobe=1`
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FrontFlashState {
+    pub available: bool,
+    pub torch_on: bool,
+    pub torch_brightness: u32,
+    pub max_torch_brightness: u32,
+    /// 闪光亮度（sysfs 原值，0–`max_flash_brightness`）
+    pub flash_brightness: u32,
+    pub max_flash_brightness: u32,
+    /// 闪光持续时间（毫秒）
+    pub flash_timeout_ms: u32,
+    pub max_flash_timeout_ms: u32,
 }
 
 /// 屏幕背光亮度。
@@ -118,9 +137,34 @@ pub struct ChargingState {
     /// HVDCP/QC 快充标识（QC 2.0 / QC 3.0），非快充为空
     #[serde(default)]
     pub qc_label: String,
-    /// 屏上直接可用的协议短标签：QC3.0 / DCP / SDP / CDP / 识别中 / 未连接
+    /// 屏上直接可用的协议标签：PD 3.0 · 9V/2A / QC 3.0 / DCP / SDP / CDP / 识别中 / 未连接
     #[serde(default)]
     pub protocol_label: String,
+    /// Type-C partner 声明支持 USB Power Delivery
+    #[serde(default)]
+    pub pd_supported: bool,
+    /// USB PD 规范版本（如 "3.0"）
+    #[serde(default)]
+    pub pd_version: String,
+    /// 当前 PD 合约电压（µV；未进入 PD 合约为 0）
+    #[serde(default)]
+    pub pd_voltage_uv: u32,
+    /// 当前 PD 合约电流上限（µA；未进入 PD 合约为 0）
+    #[serde(default)]
+    pub pd_current_ua: u32,
+    /// 当前 PD 合约名义功率（W）
+    #[serde(default)]
+    pub pd_power_w: f64,
+}
+
+/// 一次采样得到的 USB PD 能力与合约快照。
+#[derive(Debug, Clone, Default)]
+struct PdSnapshot {
+    supported: bool,
+    version: String,
+    voltage_uv: u32,
+    current_ua: u32,
+    label: String,
 }
 
 /// Mi Mix 3 有线最大充电功率（W）
@@ -182,6 +226,7 @@ pub struct VibePattern {
 
 /// 屏幕背光 sysfs 路径前缀
 const BACKLIGHT: &str = "/sys/class/backlight/ae94000.dsi.0";
+const FRONT_FLASH_DIR: &str = "/sys/class/leds/front-flash";
 const STATUS_LED: &str = "/sys/class/leds/white:status/brightness";
 const STATUS_LED_MAX: &str = "/sys/class/leds/white:status/max_brightness";
 const CHARGER_CURRENT_MAX: &str = "/sys/class/power_supply/pmi8998-charger/current_max";
@@ -190,6 +235,8 @@ const CHARGER_VOLTAGE_NOW: &str = "/sys/class/power_supply/pmi8998-charger/volta
 const CHARGER_ONLINE: &str = "/sys/class/power_supply/pmi8998-charger/online";
 const CHARGER_USB_TYPE: &str = "/sys/class/power_supply/pmi8998-charger/usb_type";
 const CHARGER_STATUS: &str = "/sys/class/power_supply/pmi8998-charger/status";
+const TYPEC_CLASS: &str = "/sys/class/typec";
+const POWER_SUPPLY_CLASS: &str = "/sys/class/power_supply";
 const BATTERY_SUPPLY: &str = "qcom-battery";
 const GPU_DEVFREQ: &str = "/sys/class/devfreq/5000000.gpu";
 const WIFI_IFACE: &str = "wlan0";
@@ -236,6 +283,10 @@ static CHARGING_SAMPLED: AtomicBool = AtomicBool::new(false);
 static VIBRATE_HANDLE: Mutex<Option<thread::JoinHandle<()>>> = Mutex::new(None);
 
 fn read_sysfs(path: &str) -> String {
+    fs::read_to_string(path).unwrap_or_default().trim().to_string()
+}
+
+fn read_path(path: &Path) -> String {
     fs::read_to_string(path).unwrap_or_default().trim().to_string()
 }
 
@@ -431,6 +482,7 @@ pub fn get_state() -> HardwareState {
             yellow_brightness: yellow_b,
             max_brightness: flash_max,
         },
+        front_flash: read_front_flash_state(),
         status_led: StatusLedState {
             on: status_b > 0,
             brightness: status_b,
@@ -490,6 +542,164 @@ fn parse_usb_type_now(raw: &str) -> String {
         return raw[start + 1..start + rel_end].trim().to_string();
     }
     raw.split_whitespace().next().unwrap_or("").to_string()
+}
+
+fn is_pd_usb_type(raw: &str) -> bool {
+    if let Some(start) = raw.find('[')
+        && let Some(rel_end) = raw[start..].find(']')
+    {
+        let active = raw[start + 1..start + rel_end].trim();
+        return active == "PD" || active.starts_with("PD_");
+    }
+    raw.split_whitespace()
+        .map(|token| token.trim_matches(|c| c == '[' || c == ']'))
+        .any(|token| token == "PD" || token.starts_with("PD_"))
+}
+
+fn valid_pd_revision(raw: &str) -> bool {
+    let raw = raw.trim();
+    !raw.is_empty() && raw != "0" && raw != "0.0"
+}
+
+fn pd_revision(port: &str, partner: &str) -> String {
+    if valid_pd_revision(port) {
+        port.trim().to_string()
+    } else if valid_pd_revision(partner) {
+        partner.trim().to_string()
+    } else {
+        String::new()
+    }
+}
+
+fn format_contract_voltage(voltage_uv: u32) -> String {
+    let tenths = (voltage_uv as f64 / 100_000.0).round() as u32;
+    if tenths.is_multiple_of(10) { format!("{}V", tenths / 10) } else { format!("{}.{}V", tenths / 10, tenths % 10) }
+}
+
+fn format_contract_current(current_ua: u32) -> String {
+    if current_ua >= 1_000_000 {
+        let tenths = (current_ua as f64 / 100_000.0).round() as u32;
+        if tenths.is_multiple_of(10) {
+            format!("{}A", tenths / 10)
+        } else {
+            format!("{}.{}A", tenths / 10, tenths % 10)
+        }
+    } else {
+        format!("{}mA", (current_ua + 500) / 1000)
+    }
+}
+
+fn format_pd_label(version: &str, voltage_uv: u32, current_ua: u32) -> String {
+    let mut label = String::from("PD");
+    if !version.is_empty() {
+        label.push(' ');
+        label.push_str(version);
+    }
+    if voltage_uv > 0 && current_ua > 0 {
+        label.push_str(" · ");
+        label.push_str(&format_contract_voltage(voltage_uv));
+        label.push('/');
+        label.push_str(&format_contract_current(current_ua));
+    }
+    label
+}
+
+fn find_tcpm_source_from(power_supply_class: &Path) -> Option<PathBuf> {
+    let entries = fs::read_dir(power_supply_class).ok()?;
+    let mut offline = None;
+    for entry in entries.flatten() {
+        if !entry.file_name().to_string_lossy().starts_with("tcpm-source-psy-") {
+            continue;
+        }
+        let path = entry.path();
+        if read_path(&path.join("online")) == "1" {
+            return Some(path);
+        }
+        offline.get_or_insert(path);
+    }
+    offline
+}
+
+/// 读取 Type-C/PD 能力与当前合约。
+///
+/// 关键点：
+/// - “支持 PD”来自 partner 的 `supports_usb_power_delivery`；
+/// - revision 来自 port（本机实测 partner revision 在协商后仍可能为 `0.0`）；
+/// - 合约电压/电流来自 `tcpm-source-psy-*`，不是 PMIC 的输入限流节点。
+fn read_usb_pd(source: ChargeSource) -> PdSnapshot {
+    read_usb_pd_from(Path::new(TYPEC_CLASS), Path::new(POWER_SUPPLY_CLASS), source)
+}
+
+fn read_usb_pd_from(typec_class: &Path, power_supply_class: &Path, source: ChargeSource) -> PdSnapshot {
+    if source != ChargeSource::Wired {
+        return PdSnapshot::default();
+    }
+
+    let mut supported = false;
+    let mut active_port = false;
+    let mut version = String::new();
+    if let Ok(entries) = fs::read_dir(typec_class) {
+        let mut ports: Vec<(String, PathBuf)> = entries
+            .flatten()
+            .filter_map(|entry| {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if name.starts_with("port") && !name.contains('-') && entry.path().is_dir() {
+                    Some((name, entry.path()))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        ports.sort_by(|a, b| a.0.cmp(&b.0));
+
+        for (name, port_path) in ports {
+            let partner_path = typec_class.join(format!("{name}-partner"));
+            let partner_supports = read_path(&partner_path.join("supports_usb_power_delivery")) == "yes";
+            let port_revision = pd_revision(
+                &read_path(&port_path.join("usb_power_delivery_revision")),
+                &read_path(&partner_path.join("usb_power_delivery_revision")),
+            );
+            let operation = read_path(&port_path.join("power_operation_mode"));
+            let role = read_path(&port_path.join("power_role"));
+            let is_sink = role == "sink" || role.contains("[sink]");
+            let pd_operation = operation == "usb_power_delivery" && is_sink;
+
+            if partner_supports || pd_operation {
+                supported = true;
+                if version.is_empty() || !port_revision.is_empty() {
+                    version = port_revision;
+                }
+            }
+            if partner_supports && pd_operation {
+                active_port = true;
+            }
+        }
+    }
+
+    let Some(source_dir) = find_tcpm_source_from(power_supply_class) else {
+        return PdSnapshot { supported, version, ..PdSnapshot::default() };
+    };
+    let online = read_path(&source_dir.join("online")) == "1";
+    let usb_type = read_path(&source_dir.join("usb_type"));
+    let pd_contract = online && is_pd_usb_type(&usb_type);
+    if !online || (!pd_contract && !active_port) {
+        return PdSnapshot { supported, version, ..PdSnapshot::default() };
+    }
+
+    let voltage_now = read_path(&source_dir.join("voltage_now")).parse::<u32>().unwrap_or(0);
+    let voltage_max = read_path(&source_dir.join("voltage_max")).parse::<u32>().unwrap_or(0);
+    let voltage_uv = if voltage_now > 0 { voltage_now } else { voltage_max };
+    let current_ua = read_path(&source_dir.join("current_max")).parse::<u32>().unwrap_or(0);
+    if voltage_uv > 0 && current_ua > 0 {
+        supported = true;
+    }
+    let label = if voltage_uv > 0 && current_ua > 0 {
+        format_pd_label(&version, voltage_uv, current_ua)
+    } else {
+        String::new()
+    };
+
+    PdSnapshot { supported, version, voltage_uv, current_ua, label }
 }
 
 fn qc_label_store() -> &'static Mutex<String> {
@@ -568,19 +778,24 @@ fn refresh_qc_label(after_uptime: Option<f64>) {
     }
 }
 
-/// 屏上用的协议短标签：无线单列 Qi；USB 侧 QC 认证结论优先，其次按
-/// "电压抬升/限流抬升"推断快充，最后退回 usb_type；未接充电器显示未连接。
+/// 屏上用的协议短标签：无线单列 Qi；USB 侧已协商的 PD 合约最优先，
+/// 其次 QC 认证结论，再按"电压抬升/限流抬升"推断快充，最后退回 usb_type；
+/// 未接充电器显示未连接。
 fn protocol_label(
     usb_type_now: &str,
     current_max_ua: u32,
     charger_voltage_uv: u32,
     source: ChargeSource,
     qc: &str,
+    pd: &str,
 ) -> String {
     match source {
         ChargeSource::None => return "未连接".into(),
         ChargeSource::Wireless => return "Qi".into(),
         ChargeSource::Wired => {}
+    }
+    if !pd.is_empty() {
+        return pd.to_string();
     }
     if matches!(usb_type_now, "SDP" | "CDP") {
         // 数据端口（电脑 / 带数据线的充电口）不是 QC 快充；即使内核日志里
@@ -607,6 +822,7 @@ fn read_charging_state() -> ChargingState {
     let usb_type_now = parse_usb_type_now(&usb_type);
     let is_data_port = matches!(usb_type_now.as_str(), "SDP" | "CDP");
     let source = charge::source(charger_online);
+    let pd = read_usb_pd(source);
     let powered = source != ChargeSource::None;
     let first_sample = !CHARGING_SAMPLED.swap(true, Ordering::Relaxed);
     let was_online = maybe_reapply_charge_mode(charger_online);
@@ -621,6 +837,9 @@ fn read_charging_state() -> ChargingState {
         }
     } else if source != ChargeSource::Wired {
         // 无线充电没有 HVDCP 握手，QC 标签无意义，直接清掉
+        clear_qc_label();
+    } else if !pd.label.is_empty() {
+        // PD 合约已经明确时不再解析/沿用 HVDCP 日志
         clear_qc_label();
     } else {
         // 服务启动时已经插着充电器：`maybe_reapply_charge_mode` 同样返回 false，
@@ -680,7 +899,9 @@ fn read_charging_state() -> ChargingState {
 
     let power_w = charge_power_w(voltage_now_uv, current_now_ua);
     let qc_label = qc_label_store().lock().map(|g| g.clone()).unwrap_or_default();
-    let protocol_label = protocol_label(&usb_type_now, current_max_ua, charger_voltage_uv, source, &qc_label);
+    let protocol_label =
+        protocol_label(&usb_type_now, current_max_ua, charger_voltage_uv, source, &qc_label, &pd.label);
+    let pd_power_w = charge_power_w(pd.voltage_uv, pd.current_ua as i32);
 
     ChargingState {
         current_max_ua,
@@ -703,6 +924,11 @@ fn read_charging_state() -> ChargingState {
         usb_type_now,
         qc_label,
         protocol_label,
+        pd_supported: pd.supported,
+        pd_version: pd.version,
+        pd_voltage_uv: pd.voltage_uv,
+        pd_current_ua: pd.current_ua,
+        pd_power_w,
     }
 }
 
@@ -775,6 +1001,84 @@ pub fn set_flashlight(led: &str, on: bool) -> Result<(), String> {
     let max: u32 = read_sysfs(&format!("/sys/class/leds/{}:flash/max_brightness", led)).parse().unwrap_or(255);
     let val = if on { max.to_string() } else { "0".to_string() };
     write_sysfs(path, &val)
+}
+
+fn front_flash_path(name: &str) -> String {
+    format!("{FRONT_FLASH_DIR}/{name}")
+}
+
+fn front_flash_available() -> bool {
+    Path::new(&front_flash_path("brightness")).exists()
+}
+
+fn read_front_flash_state() -> FrontFlashState {
+    if !front_flash_available() {
+        return FrontFlashState {
+            available: false,
+            torch_on: false,
+            torch_brightness: 0,
+            max_torch_brightness: 255,
+            flash_brightness: 0,
+            max_flash_brightness: 750_000,
+            flash_timeout_ms: 0,
+            max_flash_timeout_ms: 1280,
+        };
+    }
+
+    let torch_brightness: u32 = read_sysfs(&front_flash_path("brightness")).parse().unwrap_or(0);
+    let max_torch_brightness: u32 = read_sysfs(&front_flash_path("max_brightness")).parse().unwrap_or(255);
+    let flash_brightness: u32 = read_sysfs(&front_flash_path("flash_brightness")).parse().unwrap_or(0);
+    let max_flash_brightness: u32 = read_sysfs(&front_flash_path("max_flash_brightness")).parse().unwrap_or(750_000);
+    let flash_timeout_us: u32 = read_sysfs(&front_flash_path("flash_timeout")).parse().unwrap_or(0);
+    let max_flash_timeout_us: u32 = read_sysfs(&front_flash_path("max_flash_timeout")).parse().unwrap_or(1_280_000);
+
+    FrontFlashState {
+        available: true,
+        torch_on: torch_brightness > 0,
+        torch_brightness,
+        max_torch_brightness,
+        flash_brightness,
+        max_flash_brightness,
+        flash_timeout_ms: flash_timeout_us / 1000,
+        max_flash_timeout_ms: max_flash_timeout_us / 1000,
+    }
+}
+
+/// 设置前置闪光灯常亮亮度（0 关闭；1..max 常亮）。返回写入后的实际值。
+pub fn set_front_flash_torch(brightness: u32) -> Result<u32, String> {
+    if !front_flash_available() {
+        return Err("front-flash not available".to_string());
+    }
+    let max: u32 = read_sysfs(&front_flash_path("max_brightness")).parse().unwrap_or(255);
+    let val = brightness.min(max);
+    write_sysfs(&front_flash_path("brightness"), &val.to_string())?;
+    Ok(val)
+}
+
+/// 开关前置闪光灯常亮（开启时使用最大亮度）。
+pub fn set_front_flash_torch_on(on: bool) -> Result<u32, String> {
+    if on {
+        let max: u32 = read_sysfs(&front_flash_path("max_brightness")).parse().unwrap_or(255);
+        set_front_flash_torch(max)
+    } else {
+        set_front_flash_torch(0)
+    }
+}
+
+/// 触发一次前置闪光灯（前置补光）。返回实际写入的亮度与时长（毫秒）。
+pub fn strobe_front_flash(brightness: Option<u32>, timeout_ms: Option<u32>) -> Result<(u32, u32), String> {
+    if !front_flash_available() {
+        return Err("front-flash not available".to_string());
+    }
+    let max_brightness: u32 = read_sysfs(&front_flash_path("max_flash_brightness")).parse().unwrap_or(750_000);
+    let max_timeout_ms = read_sysfs(&front_flash_path("max_flash_timeout")).parse::<u32>().unwrap_or(1_280_000) / 1000;
+    let brightness = brightness.unwrap_or(max_brightness).clamp(1, max_brightness.max(1));
+    let timeout_ms = timeout_ms.unwrap_or(500).clamp(1, max_timeout_ms.max(1));
+
+    write_sysfs(&front_flash_path("flash_brightness"), &brightness.to_string())?;
+    write_sysfs(&front_flash_path("flash_timeout"), &(timeout_ms * 1000).to_string())?;
+    write_sysfs(&front_flash_path("flash_strobe"), "1")?;
+    Ok((brightness, timeout_ms))
 }
 
 /// 设置屏幕亮度（0-100%）。
@@ -895,12 +1199,11 @@ fn schedule_suspend() {
     });
 }
 
-/// 亮屏性能模式：设备长期插线、屏幕大部分时间熄灭，只在亮屏交互阶段解除调频限制——
-/// CPU 全部切 `performance`、GPU devfreq 最低频率抬到 520MHz（simple_ondemand 50ms
-/// 轮询 + 257MHz 起步会拖慢首帧）；熄屏恢复 `schedutil` 与 257MHz。
-/// 面板翻页动画的首帧延迟与掉帧对这两个调频很敏感，实测亮屏锁频后滑页可稳定 60fps。
+/// 亮屏性能模式：设备长期插线、屏幕大部分时间熄灭，只在亮屏交互阶段抬高 GPU 频率——
+/// GPU devfreq 最低频率抬到 520MHz（simple_ondemand 50ms 轮询 + 257MHz 起步会拖慢首帧），
+/// 熄屏恢复 257MHz；CPU 统一使用 `schedutil` 智能调度，不再强制锁 `performance`。
 pub fn apply_perf_mode(screen_on: bool) {
-    let cpu_gov = if screen_on { "performance" } else { "schedutil" };
+    let cpu_gov = "schedutil";
     if let Ok(entries) = fs::read_dir("/sys/devices/system/cpu") {
         for entry in entries.flatten() {
             let name = entry.file_name();
@@ -1229,26 +1532,91 @@ mod tests {
         // 回归：QC3 充电器拔掉后插到电脑（CDP/SDP），内核日志里还留着
         // 15 分钟内的 "HVDCP 3.0 adapter detected"，不能把电脑显示成 QC3。
         assert_eq!(
-            protocol_label("CDP", 1_500_000, 4_902_343, ChargeSource::Wired, "QC 3.0"),
+            protocol_label("CDP", 1_500_000, 4_902_343, ChargeSource::Wired, "QC 3.0", ""),
             "CDP"
         );
-        assert_eq!(protocol_label("SDP", 500_000, 5_000_000, ChargeSource::Wired, "QC 3.0"), "SDP");
+        assert_eq!(
+            protocol_label("SDP", 500_000, 5_000_000, ChargeSource::Wired, "QC 3.0", ""),
+            "SDP"
+        );
     }
 
     #[test]
     fn dcp仍需用qc标签与升压判断() {
         assert_eq!(
-            protocol_label("DCP", 3_000_000, 9_000_000, ChargeSource::Wired, "QC 3.0"),
+            protocol_label("DCP", 3_000_000, 9_000_000, ChargeSource::Wired, "QC 3.0", ""),
             "QC 3.0"
         );
-        assert_eq!(protocol_label("DCP", 3_000_000, 9_000_000, ChargeSource::Wired, ""), "QC 快充");
-        assert_eq!(protocol_label("DCP", 1_500_000, 5_000_000, ChargeSource::Wired, ""), "DCP");
+        assert_eq!(
+            protocol_label("DCP", 3_000_000, 9_000_000, ChargeSource::Wired, "", ""),
+            "QC 快充"
+        );
+        assert_eq!(protocol_label("DCP", 1_500_000, 5_000_000, ChargeSource::Wired, "", ""), "DCP");
     }
 
     #[test]
     fn usb_type_active_item_parsing() {
         assert_eq!(parse_usb_type_now("Unknown SDP DCP [CDP]"), "CDP");
         assert_eq!(parse_usb_type_now("Unknown SDP [DCP] CDP"), "DCP");
+        assert_eq!(parse_usb_type_now("C PD [PD_PPS] PD_SPR_AVS"), "PD_PPS");
         assert_eq!(parse_usb_type_now(""), "");
+    }
+
+    #[test]
+    fn pd_合约标签与版本恢复() {
+        assert_eq!(pd_revision("3.0", "0.0"), "3.0");
+        assert_eq!(pd_revision("", "2.0"), "2.0");
+        assert_eq!(format_pd_label("3.0", 9_000_000, 2_000_000), "PD 3.0 · 9V/2A");
+        assert_eq!(format_pd_label("3.0", 5_000_000, 500_000), "PD 3.0 · 5V/500mA");
+        assert_eq!(format_pd_label("", 9_000_000, 1_500_000), "PD · 9V/1.5A");
+        assert!(is_pd_usb_type("C PD [PD_PPS] PD_SPR_AVS PD_PPS_SPR_AVS"));
+        assert!(!is_pd_usb_type("Unknown SDP [DCP] CDP PD"));
+        assert!(!is_pd_usb_type("Unknown SDP [DCP] CDP"));
+    }
+
+    #[test]
+    fn pd合约优先于qc推断与dcp类型() {
+        assert_eq!(
+            protocol_label("DCP", 1_175_000, 8_984_000, ChargeSource::Wired, "QC 3.0", "PD 3.0 · 9V/2A"),
+            "PD 3.0 · 9V/2A"
+        );
+    }
+
+    #[test]
+    fn pd实机sysfs形态() -> anyhow::Result<()> {
+        let root = std::env::temp_dir().join(format!("device-monitor-pd-test-{}", std::process::id()));
+        let typec = root.join("typec");
+        let typec_port = typec.join("port0");
+        let partner = typec.join("port0-partner");
+        let power_supply = root.join("power_supply");
+        let source = power_supply.join("tcpm-source-psy-test");
+
+        for (path, value) in [
+            (typec_port.join("usb_power_delivery_revision"), "3.0\n"),
+            (typec_port.join("power_operation_mode"), "usb_power_delivery\n"),
+            (typec_port.join("power_role"), "source [sink]\n"),
+            (partner.join("supports_usb_power_delivery"), "yes\n"),
+            (partner.join("usb_power_delivery_revision"), "0.0\n"),
+            (source.join("online"), "1\n"),
+            (source.join("usb_type"), "C PD [PD_PPS] PD_SPR_AVS PD_PPS_SPR_AVS\n"),
+            (source.join("voltage_now"), "9000000\n"),
+            (source.join("voltage_max"), "9000000\n"),
+            (source.join("current_max"), "2000000\n"),
+        ] {
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            fs::write(path, value)?;
+        }
+
+        let pd = read_usb_pd_from(&typec, &power_supply, ChargeSource::Wired);
+        assert!(pd.supported, "partner 的 supports_usb_power_delivery=yes 应被识别");
+        assert_eq!(pd.version, "3.0");
+        assert_eq!(pd.voltage_uv, 9_000_000);
+        assert_eq!(pd.current_ua, 2_000_000);
+        assert_eq!(pd.label, "PD 3.0 · 9V/2A");
+
+        let _ = fs::remove_dir_all(root);
+        Ok(())
     }
 }

@@ -5,9 +5,10 @@ interface MemoryCardProps {
   memory: MemoryInfo;
   history: number[];
   timestamps?: number[];
+  className?: string;
 }
 
-export function MemoryCard({ memory, history, timestamps }: MemoryCardProps) {
+export function MemoryCard({ memory, history, timestamps, className }: MemoryCardProps) {
   const usedGb = (memory.used_mb / 1024).toFixed(1);
   const totalGb = (memory.total_mb / 1024).toFixed(1);
   const availGb = (memory.available_mb / 1024).toFixed(1);
@@ -21,6 +22,7 @@ export function MemoryCard({ memory, history, timestamps }: MemoryCardProps) {
       history={history}
       timestamps={timestamps}
       index={1}
+      className={className}
       headerExtra={
         <span className="truncate">
           可用 {availGb} GB · 空闲 {freeGb} GB

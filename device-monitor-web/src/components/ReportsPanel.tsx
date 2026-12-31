@@ -77,71 +77,73 @@ export function ReportsPanel() {
       <Panel
         label="历史报表"
         index={23}
-        hint={
-          <>
+        hint={<span>{RANGES.find((r) => r.key === range)?.label}</span>}
+        bodyClassName="gap-3"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="dm-seg" role="group" aria-label="时间范围">
             {RANGES.map((r) => (
-              <Button
+              <button
                 key={r.key}
-                size="sm"
-                variant={range === r.key ? 'secondary' : 'ghost'}
-                onPress={() => {
+                type="button"
+                className="dm-seg__btn"
+                aria-pressed={range === r.key}
+                onClick={() => {
                   setLoading(true);
                   setRange(r.key);
                 }}
-                className="font-mono text-xs"
               >
                 {r.label}
-              </Button>
+              </button>
             ))}
-            <Button size="sm" variant="ghost" onPress={reload} className="font-mono text-xs">
-              刷新
-            </Button>
-          </>
-        }
-        bodyClassName="gap-2"
-      >
+          </div>
+          <Button size="sm" variant="secondary" onPress={reload} className="font-mono text-xs">
+            刷新
+          </Button>
+        </div>
         {series && series.count > 0 ? (
-          <div className="flex flex-wrap items-center justify-center gap-x-2 font-mono text-[10px] opacity-45 xl:text-[11px]">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[11px] text-muted">
             <span>
               {fmtRangeTime(series.from)} — {fmtRangeTime(series.to)}
             </span>
-            <span>·</span>
+            <span aria-hidden>·</span>
             <span>{series.count} 个采样点</span>
             {stats && (
               <>
-                <span>·</span>
+                <span aria-hidden>·</span>
                 <span>库内共 {stats.metrics_count} 条</span>
               </>
             )}
           </div>
         ) : (
-          <span className="font-mono text-[10px] opacity-35">暂无采样数据</span>
+          <span className="font-mono text-[11px] text-muted">暂无采样数据</span>
         )}
       </Panel>
 
       {loading && (
-        <div className="flex items-center justify-center py-16">
+        <div className="flex items-center justify-center gap-3 py-16 text-sm text-muted">
           <Spinner size="lg" />
+          正在加载历史采样…
         </div>
       )}
 
       {!loading && error && (
         <Panel label="历史报表" index={23}>
-          <p className="py-6 text-center text-sm opacity-50">{error}</p>
+          <p className="py-6 text-center text-sm text-muted">{error}</p>
         </Panel>
       )}
 
       {!loading && !error && series && series.count < 2 && (
         <Panel label="历史报表" index={23} bodyClassName="gap-2">
-          <p className="py-4 text-center text-sm opacity-60">该时间范围内暂无足够历史数据</p>
-          <p className="text-center font-mono text-[11px] opacity-40">
+          <p className="py-4 text-center text-sm text-muted">该时间范围内暂无足够历史数据</p>
+          <p className="text-center font-mono text-[11px] opacity-70">
             服务每 5 秒采集一次，数据保留 7 天。请稍后再试或缩短时间范围。
           </p>
         </Panel>
       )}
 
       {!loading && !error && series && series.count >= 2 && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2 md:gap-3 xl:gap-4">
           <Panel label="CPU 使用率" index={24} bodyClassName="gap-2">
             <HistoryChart
               timestamps={ts}
@@ -205,7 +207,7 @@ export function ReportsPanel() {
             />
           </Panel>
 
-          <Panel label="进程数" index={24} className="lg:col-span-2" bodyClassName="gap-2">
+          <Panel label="进程数" index={24} className="h-full md:col-span-2" bodyClassName="gap-2">
             <HistoryChart
               timestamps={ts}
               range={range}

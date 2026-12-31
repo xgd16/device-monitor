@@ -1,5 +1,12 @@
-import { useEffect, useState, useMemo } from 'react';
-import { Tabs, Spinner } from '@heroui/react';
+import { useEffect, useState, useMemo, useRef } from 'react';
+import {
+  RiBarChartBoxLine,
+  RiCpuLine,
+  RiDashboardLine,
+  RiHardDriveLine,
+  RiSettings3Line,
+  RiWifiLine,
+} from '@remixicon/react';
 import { useDeviceStore } from './stores/useDeviceStore';
 import { useWebSocket } from './hooks/useWebSocket';
 import {
@@ -11,8 +18,8 @@ import {
   setRefresh,
 } from './api';
 import type { ProcessInfo, WifiInfo, BluetoothInfo, AlertItem } from './types';
-import { StatusBar, type AppPage } from './components/StatusBar';
-import { Band } from './components/Panel';
+import { AppShell, BrandGlyph, type AppPage } from './components/AppShell';
+import { TelemetryRail } from './components/TelemetryRail';
 import { CpuCard } from './components/CpuCard';
 import { MemoryCard } from './components/MemoryCard';
 import { MetricsBar } from './components/MetricsBar';
@@ -32,8 +39,22 @@ import { TerminalPanel } from './components/TerminalPanel';
 import { FileManager } from './components/FileManager';
 import { NfcPanel } from './components/NfcPanel';
 
-/** 手机端 6 个 tab 等分一行：覆盖 HeroUI 默认的 80px min-width 与 1rem 内边距 */
-const MOBILE_TAB = 'min-w-0! w-auto! flex-1! px-1! text-[11px]! sm:px-2! sm:text-xs!';
+type MonitorSection = 'overview' | 'cpu' | 'network' | 'hardware' | 'system' | 'reports';
+
+const MONITOR_SECTIONS: {
+  id: MonitorSection;
+  label: string;
+  icon: typeof RiDashboardLine;
+}[] = [
+  { id: 'overview', label: '总览', icon: RiDashboardLine },
+  { id: 'cpu', label: '处理器', icon: RiCpuLine },
+  { id: 'network', label: '网络', icon: RiWifiLine },
+  { id: 'hardware', label: '硬件', icon: RiSettings3Line },
+  { id: 'system', label: '系统', icon: RiHardDriveLine },
+  { id: 'reports', label: '报表', icon: RiBarChartBoxLine },
+];
+
+const VALID_SECTIONS = new Set<string>(MONITOR_SECTIONS.map((s) => s.id));
 
 export function App() {
   const data = useDeviceStore((s) => s.data);
@@ -49,6 +70,20 @@ export function App() {
     }
     return 'monitor';
   });
+
+  const [monitorSection, setMonitorSection] = useState<MonitorSection>(() => {
+    const saved = localStorage.getItem('dm-monitor-section');
+    return saved && VALID_SECTIONS.has(saved) ? (saved as MonitorSection) : 'overview';
+  });
+  const monitorScrollRef = useRef<HTMLDivElement>(null);
+
+  const changeMonitorSection = (next: MonitorSection) => {
+    setMonitorSection(next);
+    monitorScrollRef.current?.scrollTo({ top: 0 });
+  };
+  useEffect(() => {
+    localStorage.setItem('dm-monitor-section', monitorSection);
+  }, [monitorSection]);
 
   // 终端首次进入后保持挂载：切到别的页面不销毁 PTY 会话，回来还能接着用
   const [terminalMounted, setTerminalMounted] = useState(page === 'terminal');
@@ -89,6 +124,8 @@ export function App() {
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
     localStorage.setItem('dm-theme', theme);
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', theme === 'dark' ? '#0f1218' : '#f3f6f8');
   }, [theme]);
 
   useEffect(() => {
@@ -124,220 +161,159 @@ export function App() {
   const memHistory = useMemo(() => history.map((h) => h.memory.usage_percent), [history]);
   const historyTimestamps = useMemo(() => history.map((h) => h.timestamp), [history]);
 
-  // NFC 页不依赖设备监控数据流，后端未启动时也能进入并自行降级提示
-  if (!data && page !== 'nfc') {
-    return (
-      <div className="flex items-center justify-center h-dvh">
-        <div className="text-center flex flex-col items-center gap-4">
-          <Spinner size="lg" />
-          <p className="text-sm text-foreground/50">
-            {connected ? '已连接，等待数据...' : '正在连接...'}
-          </p>
-        </div>
-      </div>
-    );
-  }
+  const reloadProcesses = () =>
+    fetchProcesses()
+      .then(setProcesses)
+      .catch(() => {});
 
   return (
-    <div className="h-dvh flex flex-col overflow-hidden">
-      <StatusBar
-        connected={connected}
-        uptime={data?.uptime ?? 0}
-        theme={theme}
-        page={page}
-        onThemeChange={setTheme}
-        onPageChange={changePage}
-        refreshSecs={refreshSecs}
-        onRefreshChange={changeRefresh}
-      />
+    <AppShell
+      connected={connected}
+      uptime={data?.uptime ?? 0}
+      theme={theme}
+      page={page}
+      onThemeChange={setTheme}
+      onPageChange={changePage}
+      refreshSecs={refreshSecs}
+      onRefreshChange={changeRefresh}
+    >
+      {/* 监控：数据未到时的启动等待画面 */}
+      {page === 'monitor' && !data && (
+        <div className="dm-page-scroll">
+          <div className="dm-boot">
+            <span className="dm-boot__ring">
+              <BrandGlyph size={30} />
+            </span>
+            <p>{connected ? '已连接，等待数据…' : '正在连接设备…'}</p>
+          </div>
+        </div>
+      )}
+
+      {page === 'monitor' && data && (
+        <div className="dm-monitor" ref={monitorScrollRef}>
+          <div className="dm-subnav" role="tablist" aria-label="监控分区">
+            {MONITOR_SECTIONS.map((s) => {
+              const Icon = s.icon;
+              const active = monitorSection === s.id;
+              return (
+                <button
+                  key={s.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  className="dm-subnav__btn"
+                  onClick={() => changeMonitorSection(s.id)}
+                >
+                  <Icon aria-hidden="true" />
+                  {s.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="dm-monitor__body">
+            {monitorSection === 'overview' && (
+              <div key="overview" className="dm-page-in" role="tabpanel" aria-label="总览">
+                <TelemetryRail data={data} history={history} netSpeed={netSpeed} />
+                <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2 md:gap-3 xl:grid-cols-6 xl:gap-4">
+                  <CpuCard
+                    cpu={data.cpu}
+                    history={cpuHistory}
+                    timestamps={historyTimestamps}
+                    loadAvg={data.load_avg}
+                    className="xl:col-span-3"
+                  />
+                  <MemoryCard
+                    memory={data.memory}
+                    history={memHistory}
+                    timestamps={historyTimestamps}
+                    className="xl:col-span-3"
+                  />
+                  <BatteryCard battery={data.battery} className="xl:col-span-2" />
+                  <MetricsBar data={data} processes={processes} />
+                  <AlertsCard alerts={alerts} className="md:col-span-2 xl:col-span-4" />
+                </div>
+              </div>
+            )}
+
+            {monitorSection === 'cpu' && (
+              <div
+                key="cpu"
+                className="dm-page-in grid grid-cols-1 gap-2.5 md:grid-cols-2 md:gap-3 xl:gap-4"
+                role="tabpanel"
+                aria-label="处理器"
+              >
+                <CoreBars
+                  cores={data.cpu.cores}
+                  overallUsage={data.cpu.overall_usage}
+                  loadAvg={data.load_avg}
+                  thermal={data.thermal}
+                />
+                <ThermalCard thermal={data.thermal} />
+              </div>
+            )}
+
+            {monitorSection === 'network' && (
+              <div
+                key="network"
+                className="dm-page-in grid grid-cols-1 gap-2.5 md:grid-cols-2 md:gap-3 xl:gap-4"
+                role="tabpanel"
+                aria-label="网络"
+              >
+                <NetworkCard network={data.network} netSpeed={netSpeed} />
+                <WirelessCard wifi={wifi} bluetooth={bluetooth} />
+              </div>
+            )}
+
+            {monitorSection === 'hardware' && (
+              <div key="hardware" className="dm-page-in" role="tabpanel" aria-label="硬件控制">
+                <HardwareControl />
+              </div>
+            )}
+
+            {monitorSection === 'system' && (
+              <div
+                key="system"
+                className="dm-page-in grid grid-cols-1 gap-2.5 md:grid-cols-2 md:gap-3 xl:grid-cols-3 xl:gap-4"
+                role="tabpanel"
+                aria-label="系统"
+              >
+                <DiskCard />
+                <GpuMonitorCard />
+                <SystemStatusCard data={data} processes={processes} netSpeed={netSpeed} />
+                <ProcessManager
+                  processes={processes}
+                  onRefresh={reloadProcesses}
+                  className="md:col-span-2 xl:col-span-3"
+                />
+              </div>
+            )}
+
+            {monitorSection === 'reports' && (
+              <div key="reports" className="dm-page-in" role="tabpanel" aria-label="历史报表">
+                <ReportsPanel />
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       {terminalMounted && (
-        <div
-          className={`flex-1 flex-col min-h-0 p-3 md:p-4 ${page === 'terminal' ? 'flex' : 'hidden'}`}
-        >
+        <div className="dm-workspace" style={{ display: page === 'terminal' ? 'flex' : 'none' }}>
           <TerminalPanel fullPage />
         </div>
       )}
 
       {/* 文件页常驻挂载：切换页面时保留已打开标签、滚动位置和未保存编辑 */}
-      <div className={`flex-1 flex-col min-h-0 p-3 md:p-4 ${page === 'files' ? 'flex' : 'hidden'}`}>
+      <div className="dm-workspace" style={{ display: page === 'files' ? 'flex' : 'none' }}>
         <FileManager fullPage active={page === 'files'} />
       </div>
 
       {page === 'nfc' && (
-        <div className="flex-1 min-h-0 overflow-y-auto">
+        <div className="dm-page-scroll">
           <NfcPanel />
         </div>
       )}
-
-      {page === 'monitor' && data && (
-        <>
-          {/* Mobile: Tab navigation (< md) */}
-          <div className="flex-1 min-h-0 overflow-y-auto md:hidden">
-            <Tabs aria-label="导航" variant="secondary" className="w-full">
-              <Tabs.List className="w-full">
-                <Tabs.Tab id="overview" className={MOBILE_TAB}>
-                  概览
-                </Tabs.Tab>
-                <Tabs.Tab id="cpu" className={MOBILE_TAB}>
-                  CPU
-                </Tabs.Tab>
-                <Tabs.Tab id="net" className={MOBILE_TAB}>
-                  网络
-                </Tabs.Tab>
-                <Tabs.Tab id="hw" className={MOBILE_TAB}>
-                  控制
-                </Tabs.Tab>
-                <Tabs.Tab id="more" className={MOBILE_TAB}>
-                  更多
-                </Tabs.Tab>
-                <Tabs.Tab id="reports" className={MOBILE_TAB}>
-                  报表
-                </Tabs.Tab>
-              </Tabs.List>
-
-              <Tabs.Panel id="overview" className="p-3 flex flex-col gap-3">
-                <CpuCard
-                  cpu={data.cpu}
-                  history={cpuHistory}
-                  timestamps={historyTimestamps}
-                  loadAvg={data.load_avg}
-                />
-                <MemoryCard
-                  memory={data.memory}
-                  history={memHistory}
-                  timestamps={historyTimestamps}
-                />
-                <BatteryCard battery={data.battery} />
-                <MetricsBar data={data} processes={processes} />
-                <AlertsCard alerts={alerts} />
-              </Tabs.Panel>
-
-              <Tabs.Panel id="cpu" className="p-3 flex flex-col gap-3">
-                <CoreBars
-                  cores={data.cpu.cores}
-                  overallUsage={data.cpu.overall_usage}
-                  loadAvg={data.load_avg}
-                  thermal={data.thermal}
-                />
-                <ThermalCard thermal={data.thermal} />
-              </Tabs.Panel>
-
-              <Tabs.Panel id="net" className="p-3 flex flex-col gap-3">
-                <NetworkCard network={data.network} netSpeed={netSpeed} />
-                <WirelessCard wifi={wifi} bluetooth={bluetooth} />
-              </Tabs.Panel>
-
-              <Tabs.Panel id="hw" className="p-3 flex flex-col gap-3">
-                <HardwareControl />
-              </Tabs.Panel>
-
-              <Tabs.Panel id="more" className="p-3 flex flex-col gap-3">
-                <DiskCard />
-                <ProcessManager
-                  processes={processes}
-                  onRefresh={() =>
-                    fetchProcesses()
-                      .then(setProcesses)
-                      .catch(() => {})
-                  }
-                />
-              </Tabs.Panel>
-
-              <Tabs.Panel id="reports" className="p-3 flex flex-col gap-3">
-                <ReportsPanel />
-              </Tabs.Panel>
-            </Tabs>
-          </div>
-
-          {/* Desktop: 中轴对称的分区版心 (>= md) */}
-          <div className="hidden md:flex md:min-h-0 md:flex-1 md:flex-col md:overflow-y-auto">
-            <div className="mx-auto flex w-full max-w-[1760px] flex-col gap-4 p-4 lg:gap-5 lg:p-5">
-              {/* 1 · 核心指标 —— 2 等分 */}
-              <Band index={1} title="核心指标" cols={2}>
-                <CpuCard
-                  cpu={data.cpu}
-                  history={cpuHistory}
-                  timestamps={historyTimestamps}
-                  loadAvg={data.load_avg}
-                />
-                <MemoryCard
-                  memory={data.memory}
-                  history={memHistory}
-                  timestamps={historyTimestamps}
-                />
-              </Band>
-
-              {/* 2 · 实时体征 —— 4 等分 */}
-              <Band index={2} title="实时体征" cols={4}>
-                <MetricsBar data={data} processes={processes} />
-                <BatteryCard battery={data.battery} />
-              </Band>
-
-              {/* 3 · 深度诊断 —— 2 等分 */}
-              <Band index={3} title="深度诊断" cols={2}>
-                <CoreBars
-                  cores={data.cpu.cores}
-                  overallUsage={data.cpu.overall_usage}
-                  loadAvg={data.load_avg}
-                  thermal={data.thermal}
-                />
-                <ThermalCard thermal={data.thermal} />
-              </Band>
-
-              {/* 4 · 连接状态 —— 2 等分 */}
-              <Band index={4} title="连接状态" cols={2}>
-                <NetworkCard network={data.network} netSpeed={netSpeed} />
-                <WirelessCard wifi={wifi} bluetooth={bluetooth} />
-              </Band>
-
-              {/* 5 · 存储与图形 —— 2 等分 */}
-              <Band index={5} title="存储与图形" cols={2}>
-                <DiskCard />
-                <GpuMonitorCard />
-              </Band>
-
-              {/* 6 · 系统健康 —— 2 等分 */}
-              <Band index={6} title="系统健康" cols={2}>
-                <SystemStatusCard data={data} processes={processes} netSpeed={netSpeed} />
-                <AlertsCard alerts={alerts} />
-              </Band>
-
-              {/* 7 · 硬件控制 —— 内部 2×4 镜像 */}
-              <Band index={7} title="硬件控制" cols={1}>
-                <HardwareControl />
-              </Band>
-
-              {/* 8 · 进程管理 */}
-              <Band index={8} title="进程管理" cols={1}>
-                <ProcessManager
-                  processes={processes}
-                  onRefresh={() =>
-                    fetchProcesses()
-                      .then(setProcesses)
-                      .catch(() => {})
-                  }
-                />
-              </Band>
-
-              {/* 9 · 历史报表 */}
-              <Band index={9} title="历史报表" cols={1}>
-                <ReportsPanel />
-              </Band>
-
-              <footer className="flex items-center justify-between py-2 font-mono text-[10px] text-foreground/30">
-                <span>设备监控 v0.2.0</span>
-                <span>
-                  最后更新{' '}
-                  {new Date(data.timestamp * 1000).toLocaleTimeString('zh-CN', {
-                    hour12: false,
-                  })}
-                </span>
-              </footer>
-            </div>
-          </div>
-        </>
-      )}
-    </div>
+    </AppShell>
   );
 }

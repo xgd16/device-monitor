@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Button, Card, Chip, Switch } from '@heroui/react';
+import { Button, Chip, Switch } from '@heroui/react';
 import {
   RiAlertLine,
   RiCheckboxCircleLine,
@@ -8,6 +8,7 @@ import {
   RiInformationLine,
   RiPlayLine,
   RiRefreshLine,
+  RiScanLine,
   RiSendPlaneLine,
   RiStopLine,
 } from '@remixicon/react';
@@ -131,15 +132,17 @@ const tagKey = (t: NfcTag) => `${t.index}:${t.uid}`;
 
 /** 面板内的次级说明文字 */
 function Note({ children }: { children: ReactNode }) {
-  return <p className="font-mono text-[10px] leading-relaxed opacity-35">{children}</p>;
+  return <p className="font-mono text-[11px] leading-relaxed text-muted">{children}</p>;
 }
 
 /** 「标签 — 值」行 */
 function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="flex items-start justify-between gap-3 border-b border-default-200/60 py-1.5 last:border-b-0">
-      <span className="shrink-0 font-mono text-[10px] opacity-45">{label}</span>
-      <span className="min-w-0 flex-1 break-all text-right font-mono text-[11px]">{children}</span>
+    <div className="flex items-start justify-between gap-3 border-b border-default-200/60 py-1.5 last:border-b-0 md:py-2">
+      <span className="shrink-0 font-mono text-[11px] text-muted">{label}</span>
+      <span className="min-w-0 flex-1 break-words text-right font-mono text-[12px]">
+        {children}
+      </span>
     </div>
   );
 }
@@ -161,9 +164,9 @@ function Alert({
   const Icon = tone === 'accent' ? RiInformationLine : RiAlertLine;
   return (
     <div
-      className={`flex items-start gap-2 rounded-lg border px-2.5 py-2 text-[11px] leading-relaxed ${cls}`}
+      className={`flex items-start gap-2 rounded-xl border px-3 py-2.5 text-[12px] leading-relaxed ${cls}`}
     >
-      <Icon className="mt-px size-3.5 shrink-0" aria-hidden />
+      <Icon className="mt-0.5 size-4 shrink-0" aria-hidden />
       <div className="min-w-0 flex-1">{children}</div>
     </div>
   );
@@ -187,25 +190,37 @@ function ConfirmModal({
   onConfirm: () => void;
   children: ReactNode;
 }) {
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !busy) onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, busy, onClose]);
   if (!open) return null;
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
-      onClick={onClose}
-    >
-      <div onClick={(e) => e.stopPropagation()}>
-        <Card className="w-full max-w-md border border-default-200 p-4 shadow-lg">
-          <h3 className="mb-3 text-sm font-semibold">{title}</h3>
+    <div className="dm-modal-backdrop" onClick={busy ? undefined : onClose}>
+      <div
+        className="dm-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="dm-modal__grip" aria-hidden="true" />
+        <div className="p-4 sm:p-5">
+          <h3 className="mb-3 text-[15px] font-semibold">{title}</h3>
           {children}
           <div className="mt-4 flex justify-end gap-2">
-            <Button size="sm" variant="ghost" isDisabled={busy} onPress={onClose}>
+            <Button size="md" variant="ghost" isDisabled={busy} onPress={onClose}>
               取消
             </Button>
-            <Button size="sm" variant="danger" isDisabled={busy} onPress={onConfirm}>
+            <Button size="md" variant="danger" isDisabled={busy} onPress={onConfirm}>
               {confirmLabel}
             </Button>
           </div>
-        </Card>
+        </div>
       </div>
     </div>
   );
@@ -238,7 +253,7 @@ function RecordView({ rec }: { rec: NfcNdefRecord }) {
           {rec.uri}
         </a>
       )}
-      <span className="break-all font-mono text-[9px] opacity-35">
+      <span className="break-all font-mono text-[10px] text-muted">
         payload {rec.payload_hex || '—'}
       </span>
     </div>
@@ -280,6 +295,7 @@ export function NfcPanel() {
   const [events, setEvents] = useState<NfcEvent[]>([]);
   const [clearedAt, setClearedAt] = useState<number | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [nfcNav, setNfcNav] = useState('nfc-hardware');
 
   const [pollProtocols, setPollProtocols] = useState<PollProtocol[]>([...POLL_PROTOCOLS]);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
@@ -606,9 +622,127 @@ export function NfcPanel() {
   // raw 写入模式的十六进制预览（仅用于就地提示）
   const writeHexPreview = writeKind === 'raw' ? normalizeHex(writeValue) : null;
 
+  const jumpTo = (id: string) => {
+    setNfcNav(id);
+    const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    document
+      .getElementById(id)
+      ?.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
+  };
+
   return (
-    <div className="mx-auto flex w-full max-w-[1760px] flex-col gap-4 p-4 lg:gap-5 lg:p-5">
-      <Band index={1} title="硬件与轮询" cols={2}>
+    <div className="mx-auto flex w-full max-w-[1760px] flex-col gap-3 md:gap-4 xl:gap-5">
+      <Panel
+        label="NFC 概览"
+        index={0}
+        className="dm-nfc-hero"
+        hint={
+          <button
+            type="button"
+            onClick={refreshStatus}
+            className="dm-fm-iconbtn inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 font-mono text-[11px] text-foreground/70 transition-colors hover:bg-default-100 hover:text-foreground"
+            aria-label="刷新 NFC 状态"
+          >
+            <RiRefreshLine className="h-3.5 w-3.5" aria-hidden />
+            刷新
+          </button>
+        }
+      >
+        <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
+          <div className="flex min-w-0 flex-1 items-center gap-3">
+            <span className="dm-nfc-orb" aria-hidden="true">
+              <RiScanLine className="h-6 w-6" />
+            </span>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 text-[15px] font-semibold">
+                {!status ? '正在读取 NFC 状态…' : available ? 'NFC 硬件就绪' : 'NFC 硬件不可用'}
+                {available && <span className="dm-live" aria-hidden="true" />}
+              </div>
+              <p className="mt-0.5 truncate text-[12px] text-muted">
+                {statusError ||
+                  status?.message ||
+                  (status?.device
+                    ? `${status.device.name} · ${status.platform || '未知平台'}`
+                    : '等待后端返回设备信息')}
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className={`dm-pill ${polling ? 'dm-pill--success' : ''}`}>
+              {polling ? '轮询中' : '未轮询'}
+            </span>
+            <span className={`dm-pill ${listening ? 'dm-pill--warning' : ''}`}>
+              {listening ? '监听中' : '未监听'}
+            </span>
+            <span className={`dm-pill ${emulRunning ? 'dm-pill--accent' : ''}`}>
+              {emulRunning ? (emul?.active ? '读卡器已激活' : '模拟中') : '未模拟'}
+            </span>
+            <span className={`dm-pill ${tags.length > 0 ? 'dm-pill--accent' : ''}`}>
+              {tags.length} 张卡片
+            </span>
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {polling ? (
+            <Button
+              size="md"
+              variant="danger"
+              isDisabled={!available || busy === 'poll-stop'}
+              onPress={() => handlePoll('stop')}
+            >
+              <RiStopLine className="size-4" aria-hidden />
+              {busy === 'poll-stop' ? '停止中…' : '停止轮询'}
+            </Button>
+          ) : (
+            <Button
+              size="md"
+              variant="primary"
+              isDisabled={
+                !canDiscover || pollProtocols.length === 0 || busy === 'poll-start' || busy !== null
+              }
+              onPress={() => handlePoll('start')}
+            >
+              <RiPlayLine className="size-4" aria-hidden />
+              {busy === 'poll-start' ? '启动中…' : '开始轮询'}
+            </Button>
+          )}
+          {status?.device && (
+            <Button
+              size="md"
+              variant="secondary"
+              isDisabled={!available || busy === 'power' || status.device === null}
+              onPress={() => handlePower(!status.device?.powered)}
+            >
+              {busy === 'power' ? '处理中…' : status.device.powered ? '下电' : '上电'}
+            </Button>
+          )}
+          <span className="ml-auto hidden font-mono text-[10.5px] text-muted sm:inline">
+            每 2 秒自动刷新 · 状态异常只在本页提示
+          </span>
+        </div>
+      </Panel>
+
+      <div className="dm-subnav dm-nfc-nav" role="tablist" aria-label="NFC 分区">
+        {[
+          ['nfc-hardware', '硬件与轮询'],
+          ['nfc-rw', '读取与写入'],
+          ['nfc-advanced', '高级操作'],
+          ['nfc-log', '事件日志'],
+        ].map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            aria-selected={nfcNav === id}
+            className="dm-subnav__btn"
+            onClick={() => jumpTo(id)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      <Band id="nfc-hardware" index={1} title="硬件与轮询" cols={2}>
         {/* 硬件状态 */}
         <Panel
           label="硬件状态"
@@ -644,7 +778,7 @@ export function NfcPanel() {
           {statusError && <Alert>{statusError}</Alert>}
 
           {!status ? (
-            <span className="font-mono text-sm opacity-30">正在读取 NFC 状态...</span>
+            <span className="font-mono text-sm opacity-30">正在读取 NFC 状态…</span>
           ) : (
             <>
               {!status.available && (
@@ -703,7 +837,7 @@ export function NfcPanel() {
                   onPress={() => handlePower(true)}
                   className="flex-1 font-mono text-xs"
                 >
-                  {busy === 'power' ? '处理中...' : '上电'}
+                  {busy === 'power' ? '处理中…' : '上电'}
                 </Button>
                 <Button
                   size="sm"
@@ -766,7 +900,7 @@ export function NfcPanel() {
             </>
           }
         >
-          <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 sm:grid-cols-3">
+          <div className="grid grid-cols-2 gap-x-3 gap-y-2 sm:grid-cols-3">
             {POLL_PROTOCOLS.map((p) => (
               <Switch
                 key={p}
@@ -796,7 +930,7 @@ export function NfcPanel() {
               className="flex-1 font-mono text-xs"
             >
               <RiPlayLine className="size-3.5" aria-hidden />
-              {busy === 'poll-start' ? '启动中...' : '开始轮询'}
+              {busy === 'poll-start' ? '启动中…' : '开始轮询'}
             </Button>
             <Button
               size="sm"
@@ -833,7 +967,7 @@ export function NfcPanel() {
                       type="button"
                       onClick={() => setSelectedKey(key)}
                       aria-pressed={active}
-                      className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                      className="flex min-h-10 min-w-0 flex-1 items-center gap-2 rounded-lg px-1 text-left transition-colors hover:bg-default-100"
                     >
                       <span
                         className={`size-1.5 shrink-0 rounded-full ${t.lost ? 'bg-default-300' : 'bg-success'}`}
@@ -877,7 +1011,7 @@ export function NfcPanel() {
         </Panel>
       </Band>
 
-      <Band index={2} title="读取与写入" cols={2}>
+      <Band id="nfc-rw" index={2} title="读取与写入" cols={2}>
         {/* 读取 */}
         <Panel
           label="读取卡片"
@@ -919,7 +1053,7 @@ export function NfcPanel() {
                 onPress={() => handleRead('ndef')}
                 className="flex-1 font-mono text-xs"
               >
-                {busy === 'read-ndef' ? '读取中...' : '读取 NDEF'}
+                {busy === 'read-ndef' ? '读取中…' : '读取 NDEF'}
               </Button>
               <Button
                 size="sm"
@@ -928,7 +1062,7 @@ export function NfcPanel() {
                 onPress={() => handleRead('pages')}
                 className="flex-1 font-mono text-xs"
               >
-                {busy === 'read-pages' ? '读取中...' : '读取原始页'}
+                {busy === 'read-pages' ? '读取中…' : '读取原始页'}
               </Button>
             </div>
           </div>
@@ -1058,7 +1192,10 @@ export function NfcPanel() {
             <textarea
               className="dm-input font-mono text-xs"
               rows={3}
-              placeholder="例如：03 10 D1 01 0A 54 02 7A 68 ..."
+              aria-label="要写入的原始十六进制"
+              autoComplete="off"
+              spellCheck={false}
+              placeholder="例如：03 10 D1 01 0A 54 02 7A 68 …"
               value={writeValue}
               onChange={(e) => setWriteValue(e.target.value)}
               disabled={!canWrite || busy === 'write'}
@@ -1066,6 +1203,8 @@ export function NfcPanel() {
           ) : (
             <input
               className="dm-input font-mono text-xs"
+              aria-label={writeKind === 'text' ? '要写入的文本内容' : '要写入的 URI'}
+              autoComplete="off"
               placeholder={writeKind === 'text' ? '要写入的文本内容' : 'https://example.com'}
               value={writeValue}
               onChange={(e) => setWriteValue(e.target.value)}
@@ -1101,7 +1240,7 @@ export function NfcPanel() {
               onPress={handleWriteClick}
               className="ml-auto font-mono text-xs"
             >
-              {busy === 'write' ? '写入中...' : '写入卡片'}
+              {busy === 'write' ? '写入中…' : '写入卡片'}
             </Button>
           </div>
 
@@ -1128,7 +1267,7 @@ export function NfcPanel() {
         </Panel>
       </Band>
 
-      <Band index={3} title="高级操作" cols={2}>
+      <Band id="nfc-advanced" index={3} title="高级操作" cols={2}>
         {/* 原始帧 */}
         <Panel
           label="原始帧控制台"
@@ -1138,6 +1277,9 @@ export function NfcPanel() {
           <textarea
             className="dm-input font-mono text-xs"
             rows={2}
+            aria-label="原始帧十六进制"
+            autoComplete="off"
+            spellCheck={false}
             placeholder="十六进制帧，例如：30 04（MIFARE 读块 4）"
             value={txHex}
             onChange={(e) => setTxHex(e.target.value)}
@@ -1159,7 +1301,7 @@ export function NfcPanel() {
               className="font-mono text-xs"
             >
               <RiSendPlaneLine className="size-3.5" aria-hidden />
-              {busy === 'raw' ? '发送中...' : '发送'}
+              {busy === 'raw' ? '发送中…' : '发送'}
             </Button>
           </div>
 
@@ -1222,7 +1364,7 @@ export function NfcPanel() {
               onPress={() => handleListen('start')}
               className="flex-1 font-mono text-xs"
             >
-              {busy === 'listen-start' ? '开启中...' : '开启监听'}
+              {busy === 'listen-start' ? '开启中…' : '开启监听'}
             </Button>
             <Button
               size="sm"
@@ -1313,6 +1455,8 @@ export function NfcPanel() {
           ) : (
             <input
               className="dm-input font-mono text-xs"
+              aria-label={emulKind === 'text' ? '模拟卡片文本内容' : '模拟卡片 URI'}
+              autoComplete="off"
               placeholder={emulKind === 'text' ? '读卡器读到的文本内容' : 'https://example.com'}
               value={emulValue}
               onChange={(e) => setEmulValue(e.target.value)}
@@ -1341,7 +1485,7 @@ export function NfcPanel() {
               className="flex-1 font-mono text-xs"
             >
               <RiPlayLine className="size-3.5" aria-hidden />
-              {busy === 'emul-start' ? '启动中...' : '开始模拟'}
+              {busy === 'emul-start' ? '启动中…' : '开始模拟'}
             </Button>
             <Button
               size="sm"
@@ -1351,7 +1495,7 @@ export function NfcPanel() {
               className="flex-1 font-mono text-xs"
             >
               <RiStopLine className="size-3.5" aria-hidden />
-              {busy === 'emul-stop' ? '停止中...' : '停止模拟'}
+              {busy === 'emul-stop' ? '停止中…' : '停止模拟'}
             </Button>
           </div>
 
@@ -1391,7 +1535,7 @@ export function NfcPanel() {
         </Panel>
       </Band>
 
-      <Band index={4} title="事件日志" cols={1}>
+      <Band id="nfc-log" index={4} title="事件日志" cols={1}>
         <Panel
           label="事件日志"
           index={8}

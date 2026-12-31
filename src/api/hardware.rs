@@ -29,6 +29,41 @@ pub async fn flashlight_control(Json(params): Json<FlashlightParams>) -> Json<Va
 }
 
 #[derive(Deserialize)]
+pub struct FrontFlashTorchParams {
+    pub on: Option<bool>,
+    pub brightness: Option<u32>,
+}
+
+/// `POST /api/hardware/front-flash/torch` — 控制前置闪光灯常亮（0 关闭）。
+pub async fn front_flash_torch_control(Json(params): Json<FrontFlashTorchParams>) -> Json<Value> {
+    let result = match (params.brightness, params.on) {
+        (Some(brightness), _) => collector::hardware::set_front_flash_torch(brightness),
+        (None, Some(on)) => collector::hardware::set_front_flash_torch_on(on),
+        (None, None) => Err("need on or brightness".to_string()),
+    };
+    match result {
+        Ok(brightness) => success(serde_json::json!({ "on": brightness > 0, "brightness": brightness })),
+        Err(e) => error(&e),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct FrontFlashStrobeParams {
+    pub brightness: Option<u32>,
+    pub timeout_ms: Option<u32>,
+}
+
+/// `POST /api/hardware/front-flash/strobe` — 触发一次前置闪光灯。
+pub async fn front_flash_strobe_control(Json(params): Json<FrontFlashStrobeParams>) -> Json<Value> {
+    match collector::hardware::strobe_front_flash(params.brightness, params.timeout_ms) {
+        Ok((brightness, timeout_ms)) => {
+            success(serde_json::json!({ "brightness": brightness, "timeout_ms": timeout_ms }))
+        }
+        Err(e) => error(&e),
+    }
+}
+
+#[derive(Deserialize)]
 pub struct BrightnessParams {
     pub percent: u32,
 }

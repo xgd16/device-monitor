@@ -24,6 +24,9 @@ function normalizePath(input: string): string {
   return p;
 }
 
+const iconBtn =
+  'dm-fm-iconbtn inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg transition-colors';
+
 /**
  * 单行地址栏：默认是面包屑，点铅笔才变成输入框。
  * 不再同时显示输入框 + 面包屑 + "编辑" + "前往"（旧版四套功能叠在一起）。
@@ -73,13 +76,17 @@ export function PathAddressBar({
   const hiddenCount = Math.max(0, breadcrumbs.length - 1 - tail);
 
   return (
-    <div className="flex shrink-0 items-center gap-1 border-b border-default-200 px-2 py-1.5 sm:px-3">
+    <div className="flex shrink-0 items-center gap-0.5 border-b border-default-200 px-1.5 py-1 sm:gap-1 sm:px-3 sm:py-1.5">
       {editing ? (
         <>
-          <RiHome4Line className="h-4 w-4 shrink-0 text-foreground/40" aria-hidden />
+          <RiHome4Line className="ml-1 h-4 w-4 shrink-0 text-foreground/50" aria-hidden />
           <input
             ref={inputRef}
             aria-label="当前路径"
+            type="text"
+            inputMode="url"
+            autoComplete="off"
+            spellCheck={false}
             className="dm-input dm-path-input min-w-0 flex-1 font-mono"
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
@@ -87,25 +94,24 @@ export function PathAddressBar({
               if (e.key === 'Enter') submit();
               else if (e.key === 'Escape') cancel();
             }}
-            spellCheck={false}
           />
           <button
             type="button"
             aria-label="前往"
             title="前往"
             onClick={submit}
-            className="shrink-0 rounded-md p-1.5 text-accent transition-colors hover:bg-accent/10"
+            className={`${iconBtn} text-accent hover:bg-accent/10`}
           >
-            <RiCheckLine className="h-4 w-4" />
+            <RiCheckLine className="h-4 w-4" aria-hidden />
           </button>
           <button
             type="button"
             aria-label="取消编辑"
             title="取消"
             onClick={cancel}
-            className="shrink-0 rounded-md p-1.5 text-foreground/50 transition-colors hover:bg-default-100"
+            className={`${iconBtn} text-foreground/60 hover:bg-default-100 hover:text-foreground`}
           >
-            <RiCloseLine className="h-4 w-4" />
+            <RiCloseLine className="h-4 w-4" aria-hidden />
           </button>
         </>
       ) : (
@@ -115,18 +121,18 @@ export function PathAddressBar({
             aria-label="根目录"
             title="/"
             onClick={() => onNavigate('/')}
-            className={`shrink-0 rounded-md p-1.5 transition-colors ${
+            className={`${iconBtn} ${
               path === '/'
-                ? 'text-accent'
-                : 'text-foreground/50 hover:bg-default-100 hover:text-foreground'
+                ? 'bg-accent/10 text-accent'
+                : 'text-foreground/60 hover:bg-default-100 hover:text-foreground'
             }`}
           >
-            <RiHome4Line className="h-4 w-4" />
+            <RiHome4Line className="h-4 w-4" aria-hidden />
           </button>
           <nav
             aria-label="路径"
             title={path}
-            className="dm-path-scroll flex min-w-0 flex-1 items-center overflow-x-auto whitespace-nowrap py-0.5"
+            className="dm-path-scroll flex min-w-0 flex-1 items-center overflow-x-auto whitespace-nowrap"
           >
             {hiddenCount > 0 && (
               <span
@@ -134,14 +140,15 @@ export function PathAddressBar({
                 title="更上层目录已折叠"
               >
                 <RiArrowRightSLine
-                  className="h-3.5 w-3.5 shrink-0 text-foreground/25"
+                  className="h-3.5 w-3.5 shrink-0 text-foreground/35"
                   aria-hidden
                 />
-                <span className="px-1.5 py-0.5 text-xs text-foreground/40">…</span>
+                <span className="px-1.5 py-1 text-xs text-muted">…</span>
               </span>
             )}
             {breadcrumbs.slice(1).map((c, idx) => {
               const visibleOnMobile = idx + 1 >= breadcrumbs.length - tail;
+              const current = c.path === path;
               return (
                 <span
                   key={c.path}
@@ -150,16 +157,16 @@ export function PathAddressBar({
                   } shrink-0 items-center`}
                 >
                   <RiArrowRightSLine
-                    className="h-3.5 w-3.5 shrink-0 text-foreground/25"
+                    className="h-3.5 w-3.5 shrink-0 text-foreground/35"
                     aria-hidden
                   />
                   <button
                     type="button"
                     onClick={() => onNavigate(c.path)}
-                    aria-current={c.path === path ? 'location' : undefined}
+                    aria-current={current ? 'location' : undefined}
                     title={c.path}
-                    className={`max-w-[40vw] truncate rounded px-1.5 py-0.5 text-xs transition-colors hover:bg-default-100 sm:max-w-[220px] ${
-                      c.path === path ? 'font-medium text-foreground' : 'text-foreground/60'
+                    className={`max-w-[42vw] truncate rounded-lg px-2 py-1.5 text-[12.5px] transition-colors hover:bg-default-100 sm:max-w-[220px] ${
+                      current ? 'bg-accent/10 font-semibold text-accent' : 'text-foreground/70'
                     }`}
                   >
                     {c.label}
@@ -174,9 +181,9 @@ export function PathAddressBar({
             aria-label="编辑路径"
             title="编辑路径"
             onClick={startEdit}
-            className="shrink-0 rounded-md p-1.5 text-foreground/50 transition-colors hover:bg-default-100 hover:text-foreground"
+            className={`${iconBtn} text-foreground/60 hover:bg-default-100 hover:text-foreground`}
           >
-            <RiEditLine className="h-4 w-4" />
+            <RiEditLine className="h-4 w-4" aria-hidden />
           </button>
         </>
       )}

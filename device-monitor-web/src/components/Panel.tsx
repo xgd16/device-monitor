@@ -40,7 +40,7 @@ const BAND_COLS = {
   1: 'grid-cols-1',
   2: 'grid-cols-1 md:grid-cols-2',
   3: 'grid-cols-1 md:grid-cols-3',
-  4: 'grid-cols-2 lg:grid-cols-4',
+  4: 'grid-cols-1 sm:grid-cols-2 xl:grid-cols-4',
 } as const;
 
 /**
@@ -52,16 +52,23 @@ export function Band({
   title,
   cols,
   className,
+  id,
   children,
 }: {
   index: number;
   title: string;
   cols: keyof typeof BAND_COLS;
   className?: string;
+  id?: string;
   children: ReactNode;
 }) {
   return (
-    <section className={`dm-band ${className ?? ''}`} style={{ '--dm-i': index } as CSSProperties}>
+    <section
+      id={id}
+      className={`dm-band scroll-mt-16 ${className ?? ''}`}
+      style={{ '--dm-i': index } as CSSProperties}
+      aria-label={title}
+    >
       <div className="dm-band__rule">
         <span className="dm-band__index">{String(index).padStart(2, '0')}</span>
         <span className="dm-band__title">{title}</span>
@@ -83,8 +90,13 @@ export function HintStat({
 }) {
   return (
     <span className="inline-flex items-baseline gap-1.5">
-      {label && <span className="opacity-45">{label}</span>}
-      <span style={color ? { color: `var(--${color})` } : undefined}>{value}</span>
+      {label && <span className="opacity-60">{label}</span>}
+      <span
+        className="font-medium text-foreground/85"
+        style={color ? { color: `var(--${color})` } : undefined}
+      >
+        {value}
+      </span>
     </span>
   );
 }
@@ -95,7 +107,7 @@ export function Hero({
   unit,
   note,
   color,
-  className = 'text-3xl xl:text-[2.1rem]',
+  className = 'text-[1.55rem] md:text-[2rem] xl:text-[2.15rem]',
 }: {
   value: ReactNode;
   unit?: string;
@@ -110,14 +122,14 @@ export function Hero({
         style={color ? { color: `var(--${color})` } : undefined}
       >
         {value}
-        {unit && <span className="ml-0.5 text-[0.42em] opacity-55">{unit}</span>}
+        {unit && <span className="ml-0.5 text-[0.44em] font-normal opacity-70">{unit}</span>}
       </span>
-      {note != null && <span className="font-mono text-[10px] opacity-45">{note}</span>}
+      {note != null && <span className="font-mono text-[11px] opacity-65">{note}</span>}
     </div>
   );
 }
 
-/** 面板内的凹槽统计格。深度诊断区的两张卡片都用 2 格，形成对称的顶栏。 */
+/** 面板内的凹槽统计格。 */
 export function StatCell({
   label,
   value,
@@ -132,16 +144,18 @@ export function StatCell({
   color?: string;
 }) {
   return (
-    <div className="dm-inset flex flex-col gap-1 px-2.5 py-2">
-      <span className="dm-sub">{label}</span>
+    <div className="dm-inset flex min-w-0 flex-col gap-1 px-2.5 py-2 md:gap-1.5 md:px-3 md:py-2.5">
+      <span className="dm-sub truncate">{label}</span>
       <span
-        className="dm-hero text-xl font-light leading-none"
+        className="dm-hero truncate text-[1.08rem] leading-none font-light md:text-[1.35rem]"
         style={color ? { color: `var(--${color})` } : undefined}
       >
         {value}
-        {unit && <span className="ml-0.5 text-[0.5em] opacity-55">{unit}</span>}
+        {unit && <span className="ml-0.5 text-[0.5em] opacity-65">{unit}</span>}
       </span>
-      {sub != null && <span className="font-mono text-[9px] opacity-35">{sub}</span>}
+      {sub != null && (
+        <span className="truncate font-mono text-[10px] opacity-65 md:text-[10.5px]">{sub}</span>
+      )}
     </div>
   );
 }
@@ -163,11 +177,14 @@ export function MeterRow({
 }) {
   const pct = Math.max(0, Math.min(100, ratio));
   return (
-    <div className="flex items-center gap-2 font-mono text-[10px] xl:text-[11px]" title={title}>
-      <span className="min-w-0 flex-1 truncate opacity-55">{label}</span>
-      <span className="h-1 w-12 shrink-0 overflow-hidden rounded-full bg-default-200 xl:w-20">
+    <div
+      className="flex items-center gap-2 font-mono text-[10.5px] md:gap-2.5 md:text-[11px] xl:text-[12px]"
+      title={title}
+    >
+      <span className="min-w-0 flex-1 truncate opacity-70">{label}</span>
+      <span className="h-1.5 w-10 shrink-0 overflow-hidden rounded-full bg-default-200 md:w-12 xl:w-20">
         <span
-          className="block h-full rounded-full transition-[width] duration-500"
+          className="block h-full rounded-full transition-[width] duration-700 ease-out"
           style={{
             width: `${pct}%`,
             background: color ? `var(--${color})` : 'var(--accent)',

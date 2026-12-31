@@ -156,20 +156,17 @@ export function CoreBars({ cores, overallUsage, loadAvg, thermal = [], className
       </div>
 
       {/* 每核占用：8 核即 4×2，天然对称 */}
-      <div className="grid shrink-0 grid-cols-4 gap-1.5">
+      <div className="grid shrink-0 grid-cols-4 gap-2">
         {cores.map((core) => (
-          <div
-            key={core.id}
-            className="flex flex-col items-center gap-0.5 rounded-md border border-default-100 px-1 py-1.5"
-          >
-            <span className="font-mono text-[9px] opacity-35">C{core.id}</span>
+          <div key={core.id} className="dm-inset flex flex-col items-center gap-1 px-1 py-2">
+            <span className="font-mono text-[10px] opacity-60">C{core.id}</span>
             <span
-              className="dm-hero text-sm leading-none"
+              className="dm-hero text-[15px] leading-none"
               style={{ color: `var(--${percentColor(core.usage)})` }}
             >
               {core.usage.toFixed(0)}
             </span>
-            <span className="font-mono text-[8px] opacity-30">{core.frequency_mhz}</span>
+            <span className="font-mono text-[9px] opacity-55">{core.frequency_mhz}</span>
           </div>
         ))}
       </div>

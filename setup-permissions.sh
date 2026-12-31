@@ -6,6 +6,12 @@
 chmod 666 /sys/class/leds/white:flash/brightness
 chmod 666 /sys/class/leds/yellow:flash/brightness
 
+# Front flash (torch + single strobe)
+chmod 666 /sys/class/leds/front-flash/brightness 2>/dev/null || true
+chmod 666 /sys/class/leds/front-flash/flash_brightness 2>/dev/null || true
+chmod 666 /sys/class/leds/front-flash/flash_timeout 2>/dev/null || true
+chmod 666 /sys/class/leds/front-flash/flash_strobe 2>/dev/null || true
+
 # Status LED
 chmod 666 /sys/class/leds/white:status/brightness
 

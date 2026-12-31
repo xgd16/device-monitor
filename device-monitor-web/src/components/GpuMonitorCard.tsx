@@ -13,7 +13,7 @@ interface GpuState {
   suspended?: boolean;
 }
 
-export function GpuMonitorCard() {
+export function GpuMonitorCard({ className }: { className?: string }) {
   const [gpu, setGpu] = useState<GpuState | null>(null);
   const [loading, setLoading] = useState(false);
   const [history, setHistory] = useState<number[]>([]);
@@ -50,8 +50,8 @@ export function GpuMonitorCard() {
 
   if (!gpu) {
     return (
-      <Panel label="GPU 频率" index={11} className="h-full">
-        <span className="font-mono text-sm opacity-30">加载 GPU 数据...</span>
+      <Panel label="GPU 频率" index={11} className={`h-full ${className ?? ''}`}>
+        <span className="font-mono text-sm opacity-30">加载 GPU 数据…</span>
       </Panel>
     );
   }
@@ -74,7 +74,7 @@ export function GpuMonitorCard() {
     <Panel
       label="GPU 频率"
       index={11}
-      className="h-full"
+      className={`h-full ${className ?? ''}`}
       hint={
         <Chip
           size="sm"

@@ -43,7 +43,7 @@ function fmtInode(n: number): string {
   return `${n}`;
 }
 
-export function DiskCard() {
+export function DiskCard({ className }: { className?: string }) {
   const [disks, setDisks] = useState<DiskInfo[]>([]);
 
   useEffect(() => {
@@ -78,7 +78,7 @@ export function DiskCard() {
     <Panel
       label="磁盘"
       index={10}
-      className="h-full"
+      className={`h-full ${className ?? ''}`}
       hint={
         <>
           <span>{disks.length} 分区</span>

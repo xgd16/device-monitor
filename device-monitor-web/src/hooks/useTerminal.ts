@@ -10,6 +10,8 @@ export interface TerminalActions {
   paste: () => void;
   clear: () => void;
   reconnect: () => void;
+  /** 直接向 PTY 发送原始字节（供手机/平板快捷按键使用） */
+  send: (data: string) => void;
 }
 
 /** 经典深色终端配色，不随 App 主题切换 */
@@ -449,5 +451,11 @@ export function useTerminal(containerRef: React.RefObject<HTMLDivElement | null>
     connect();
   }, [connect]);
 
-  return { status, paste, clear, reconnect, sendResize };
+  const send = useCallback((data: string) => {
+    const ws = wsRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    ws.send(encoder.encode(data));
+  }, []);
+
+  return { status, paste, clear, reconnect, sendResize, send };
 }

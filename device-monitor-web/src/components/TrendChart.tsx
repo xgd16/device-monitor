@@ -149,7 +149,7 @@ export function TrendChart({
         style={{ height }}
         className="flex h-full items-center justify-center rounded-lg border border-dashed border-default-200 font-mono text-[10px] opacity-35"
       >
-        等待历史数据...
+        等待历史数据…
       </div>
     );
   }

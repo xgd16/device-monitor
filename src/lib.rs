@@ -129,7 +129,7 @@ pub async fn run() -> anyhow::Result<()> {
                         .map(|s| s.trim() != "4")
                         .unwrap_or(true);
                     collector::power_key::update_screen_state(screen_on);
-                    // 启动首拍也同步一次调频策略（外部 unblank / 重启后 governor 可能还是 schedutil）
+                    // 启动首拍也同步一次调频策略（确保默认 schedutil 与亮屏 GPU 最低频率生效）
                     if !perf_mode_applied || screen_on != prev_screen_on {
                         perf_mode_applied = true;
                         collector::hardware::apply_perf_mode(screen_on);
@@ -245,6 +245,8 @@ pub async fn run() -> anyhow::Result<()> {
         .route("/alerts/config", get(api::alerts::get_config).put(api::alerts::update_config))
         .route("/hardware", get(api::hardware::hardware_state))
         .route("/hardware/flashlight", post(api::hardware::flashlight_control))
+        .route("/hardware/front-flash/torch", post(api::hardware::front_flash_torch_control))
+        .route("/hardware/front-flash/strobe", post(api::hardware::front_flash_strobe_control))
         .route("/hardware/brightness", post(api::hardware::brightness_control))
         .route("/hardware/screen", post(api::hardware::screen_power_control))
         .route("/hardware/screen/toggle", post(api::hardware::screen_toggle))

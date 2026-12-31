@@ -115,6 +115,10 @@ export const updateAlertConfig = (config: Record<string, unknown>) =>
 export const fetchHardware = () => api.get('/hardware').then((r) => r.data.data);
 export const setFlashlight = (led: string, on: boolean) =>
   api.post('/hardware/flashlight', { led, on }).then((r) => r.data);
+export const setFrontFlashTorch = (brightness: number) =>
+  api.post('/hardware/front-flash/torch', { brightness }).then((r) => r.data);
+export const strobeFrontFlash = (brightness: number, timeout_ms: number) =>
+  api.post('/hardware/front-flash/strobe', { brightness, timeout_ms }).then((r) => r.data);
 export const setBrightness = (percent: number) =>
   api.post('/hardware/brightness', { percent }).then((r) => r.data);
 export const setScreenPower = (on: boolean) =>

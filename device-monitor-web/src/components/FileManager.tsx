@@ -119,7 +119,14 @@ function formatSize(bytes: number): string {
 
 function formatTime(ts: number): string {
   if (!ts) return '-';
-  return new Date(ts * 1000).toLocaleString('zh-CN', { hour12: false });
+  return new Date(ts * 1000).toLocaleString('zh-CN', {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
 }
 
 function joinPath(dir: string, name: string): string {
@@ -194,11 +201,13 @@ function IconBtn({
   label,
   onClick,
   danger,
+  className,
   children,
 }: {
   label: string;
   onClick: () => void;
   danger?: boolean;
+  className?: string;
   children: React.ReactNode;
 }) {
   return (
@@ -210,10 +219,12 @@ function IconBtn({
         e.stopPropagation();
         onClick();
       }}
-      className={`p-1.5 rounded-md transition-colors ${
+      className={`dm-fm-iconbtn inline-flex h-8 w-8 items-center justify-center rounded-lg transition-colors ${
+        className ?? ''
+      } ${
         danger
           ? 'text-danger hover:bg-danger/10'
-          : 'text-foreground/60 hover:text-foreground hover:bg-default-100'
+          : 'text-foreground/65 hover:bg-default-100 hover:text-foreground active:bg-default-200'
       }`}
     >
       {children}
@@ -239,9 +250,9 @@ function SheetBtn({
       type="button"
       onClick={onClick}
       disabled={disabled}
-      className={`flex items-center gap-2 rounded-md px-3 py-2 text-left transition-colors hover:bg-default-100 ${
-        danger ? 'text-danger' : ''
-      } ${disabled ? 'cursor-not-allowed opacity-40' : ''}`}
+      className={`dm-sheet-btn w-full ${danger ? 'text-danger' : ''} ${
+        disabled ? 'cursor-not-allowed opacity-45' : ''
+      }`}
     >
       {icon}
       <span>{label}</span>
@@ -268,25 +279,47 @@ function SimpleModal({
   danger,
   children,
 }: ModalProps) {
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
   if (!open) return null;
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
-      onClick={onClose}
-    >
-      <div className="w-full max-w-md" onClick={(e) => e.stopPropagation()}>
-        <Card className="w-full border border-default-200 p-4 shadow-lg">
-          <h3 className="mb-3 text-sm font-semibold">{title}</h3>
+    <div className="dm-modal-backdrop" onClick={onClose}>
+      <div
+        className="dm-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="dm-modal__grip" aria-hidden="true" />
+        <div className="p-4 sm:p-5">
+          <div className="mb-3 flex items-center justify-between gap-3">
+            <h3 className="text-[15px] font-semibold">{title}</h3>
+            <button
+              type="button"
+              aria-label="关闭"
+              onClick={onClose}
+              className="dm-fm-iconbtn inline-flex h-9 w-9 items-center justify-center rounded-lg text-foreground/60 hover:bg-default-100 hover:text-foreground"
+            >
+              <RiCloseLine className="h-4 w-4" aria-hidden />
+            </button>
+          </div>
           {children}
           <div className="mt-4 flex justify-end gap-2">
-            <Button size="sm" variant="ghost" onPress={onClose}>
+            <Button size="md" variant="ghost" onPress={onClose}>
               取消
             </Button>
-            <Button size="sm" variant={danger ? 'danger' : 'secondary'} onPress={onConfirm}>
+            <Button size="md" variant={danger ? 'danger' : 'secondary'} onPress={onConfirm}>
               {confirmLabel}
             </Button>
           </div>
-        </Card>
+        </div>
       </div>
     </div>
   );
@@ -368,7 +401,6 @@ export function FileManager({ fullPage = false, active = true }: FileManagerProp
   const [activeTabPath, setActiveTabPath] = useState<string | null>(null);
   // 手机端在“文件列表”和“预览面板”之间切换；桌面端始终并排
   const [mobileView, setMobileView] = useState<'list' | 'pane'>('list');
-  const [compactSearchOpen, setCompactSearchOpen] = useState(false);
   const [thumbFailed, setThumbFailed] = useState<Set<string>>(new Set());
 
   const [renameTarget, setRenameTarget] = useState<FileEntry | null>(null);
@@ -376,6 +408,7 @@ export function FileManager({ fullPage = false, active = true }: FileManagerProp
   const [newFileOpen, setNewFileOpen] = useState(false);
   const [newFileName, setNewFileName] = useState('');
   const [createMenuOpen, setCreateMenuOpen] = useState(false);
+  const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
 
   const [mkdirOpen, setMkdirOpen] = useState(false);
   const [mkdirName, setMkdirName] = useState('');
@@ -441,6 +474,19 @@ export function FileManager({ fullPage = false, active = true }: FileManagerProp
     },
     [applyList],
   );
+
+  // 底部抽屉（操作 / 新建 / 更多）支持 Esc 关闭
+  useEffect(() => {
+    if (sheetEntry === null && !createMenuOpen && !mobileMoreOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      setSheetEntry(null);
+      setCreateMenuOpen(false);
+      setMobileMoreOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [sheetEntry, createMenuOpen, mobileMoreOpen]);
 
   // 首次加载：恢复上次目录，失效时回退 /
   useEffect(() => {
@@ -1044,17 +1090,23 @@ export function FileManager({ fullPage = false, active = true }: FileManagerProp
     const close = () => setSheetEntry(null);
     const info = dirSizes[entry.path];
     return (
-      <div
-        className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 sm:items-center"
-        onClick={close}
-      >
-        <div className="w-full sm:max-w-sm" onClick={(e) => e.stopPropagation()}>
-          <Card className="rounded-b-none border border-default-200 p-2 sm:rounded-xl">
-            <div className="flex items-center gap-2 border-b border-default-200 px-2 pb-2">
-              <FileTypeIcon entry={entry} className="h-5 w-5 shrink-0" />
+      <div className="dm-modal-backdrop" onClick={close}>
+        <div
+          className="dm-modal"
+          role="dialog"
+          aria-modal="true"
+          aria-label={entry.name}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="dm-modal__grip" aria-hidden="true" />
+          <div className="p-4">
+            <div className="flex items-center gap-3 border-b border-default-200 px-1 pb-3">
+              <span className="dm-inset flex h-10 w-10 shrink-0 items-center justify-center">
+                <FileTypeIcon entry={entry} className="h-5 w-5 shrink-0" />
+              </span>
               <div className="min-w-0 flex-1">
-                <div className="truncate text-sm font-medium">{entry.name}</div>
-                <div className="text-[10px] text-foreground/40">
+                <div className="truncate text-[15px] font-semibold">{entry.name}</div>
+                <div className="mt-0.5 truncate text-[11px] text-muted">
                   {entry.is_dir
                     ? info
                       ? `${formatSize(info.size)} · ${info.files} 个文件 · ${info.dirs} 个目录`
@@ -1067,9 +1119,9 @@ export function FileManager({ fullPage = false, active = true }: FileManagerProp
                 type="button"
                 aria-label="关闭"
                 onClick={close}
-                className="p-1.5 text-foreground/50"
+                className="dm-fm-iconbtn inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-foreground/60 hover:bg-default-100 hover:text-foreground"
               >
-                <RiCloseLine className="h-4 w-4" />
+                <RiCloseLine className="h-4 w-4" aria-hidden />
               </button>
             </div>
             <div className="grid grid-cols-2 gap-1 pt-2 text-sm">
@@ -1157,30 +1209,36 @@ export function FileManager({ fullPage = false, active = true }: FileManagerProp
                 }}
               />
             </div>
-            <div className="mt-2 grid grid-cols-2 gap-1 border-t border-default-200 px-2 pt-2 text-[10px] font-mono text-foreground/40">
+            <div className="mt-2 grid grid-cols-2 gap-1 border-t border-default-200 px-1 pt-2.5 font-mono text-[10.5px] text-muted">
               <span>权限 {entry.mode}</span>
               <span>
                 属主 {entry.owner}:{entry.group}
               </span>
               <span className="col-span-2 truncate">{entry.path}</span>
             </div>
-          </Card>
+          </div>
         </div>
       </div>
     );
   };
 
   const uploadBanner = uploadState && (
-    <div className="flex items-center gap-2 border-b border-default-200 px-3 py-1.5 text-xs text-foreground/60">
-      <RiUpload2Line className="h-3.5 w-3.5 shrink-0" />
+    <div
+      className="flex shrink-0 items-center gap-2 border-b border-accent/20 bg-accent/5 px-3 py-2 text-xs text-foreground/75"
+      role="status"
+      aria-live="polite"
+    >
+      <RiUpload2Line className="h-4 w-4 shrink-0 text-accent" aria-hidden />
       <span className="truncate">{uploadState.label}</span>
-      <div className="h-1 min-w-16 flex-1 overflow-hidden rounded bg-default-200">
+      <div className="h-1.5 min-w-16 flex-1 overflow-hidden rounded-full bg-default-200">
         <div
-          className="h-full bg-accent transition-all"
+          className="h-full rounded-full bg-accent transition-[width] duration-300 ease-out"
           style={{ width: `${uploadState.percent}%` }}
         />
       </div>
-      <span className="w-8 text-right font-mono text-[10px]">{uploadState.percent}%</span>
+      <span className="w-9 text-right font-mono text-[11px] tabular-nums">
+        {uploadState.percent}%
+      </span>
     </div>
   );
 
@@ -1197,14 +1255,14 @@ export function FileManager({ fullPage = false, active = true }: FileManagerProp
     return (
       <div
         key={entry.path}
-        className={`group relative flex cursor-pointer flex-col rounded-lg border p-1.5 transition-colors ${
+        className={`group relative flex cursor-pointer flex-col rounded-xl border p-2 transition-[border-color,background-color,transform] duration-200 active:scale-[0.985] ${
           selected.has(entry.path)
             ? 'border-accent bg-accent/10'
             : entry.path === currentTabPath
               ? 'border-accent/70 bg-accent/[0.06] hover:bg-accent/10'
               : openPaths.has(entry.path)
                 ? 'border-accent/40 bg-accent/[0.04] hover:bg-accent/10'
-                : 'border-default-200 hover:bg-default-100/60'
+                : 'border-default-200 hover:border-accent/35 hover:bg-default-100/60'
         }`}
         onPointerDown={(e) => gridPress.onPointerDown(entry, e)}
         onPointerUp={gridPress.onPointerUp}
@@ -1213,46 +1271,48 @@ export function FileManager({ fullPage = false, active = true }: FileManagerProp
         onClick={(e) => gridPress.onClick(entry, e)}
         onDoubleClick={() => gridPress.onDoubleClick(entry)}
       >
-        <div className="relative flex aspect-square items-center justify-center overflow-hidden rounded-md bg-default-100/70">
+        <div className="relative flex aspect-square items-center justify-center overflow-hidden rounded-lg bg-default-100/70">
           {src ? (
             <img
               src={src}
               alt={entry.name}
+              width={240}
+              height={240}
               loading="lazy"
               draggable={false}
               className="h-full w-full object-cover"
               onError={() => setThumbFailed((prev) => new Set(prev).add(entry.path))}
             />
           ) : (
-            <FileTypeIcon entry={entry} className="h-8 w-8" />
+            <FileTypeIcon entry={entry} className="h-9 w-9" />
           )}
           <input
             type="checkbox"
             checked={selected.has(entry.path)}
             onChange={() => toggleCheck(entry.path)}
             aria-label={`选择 ${entry.name}`}
-            className="absolute left-1 top-1 h-4 w-4 rounded bg-white/80"
+            className="absolute left-2 top-2 z-10 h-[18px] w-[18px] rounded accent-[var(--accent)] [filter:drop-shadow(0_1px_2px_rgba(0,0,0,0.45))]"
           />
+          <button
+            type="button"
+            aria-label={`更多操作 ${entry.name}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              setSheetEntry(entry);
+            }}
+            className="absolute right-2 top-2 z-10 flex h-8 w-8 items-center justify-center rounded-lg bg-black/45 text-white backdrop-blur-sm transition-[opacity,transform] active:scale-90 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100"
+          >
+            <RiMore2Line className="h-4 w-4" aria-hidden />
+          </button>
         </div>
-        <div className="mt-1 truncate text-[11px] font-medium" title={entry.name}>
+        <div className="mt-2 truncate px-0.5 text-[12px] font-medium" title={entry.name}>
           {entry.name}
         </div>
-        <div className="truncate text-[10px] text-foreground/40">
+        <div className="truncate px-0.5 text-[11px] text-muted">
           {entry.is_dir
             ? (dirSizeText(entry) ?? (scanStatus?.current === entry.path ? '扫描中…' : '文件夹'))
             : formatSize(entry.size)}
         </div>
-        <button
-          type="button"
-          aria-label={`更多操作 ${entry.name}`}
-          onClick={(e) => {
-            e.stopPropagation();
-            setSheetEntry(entry);
-          }}
-          className="absolute right-1 top-1 rounded-md bg-black/20 p-1 text-white opacity-100 transition-opacity sm:opacity-0 sm:group-hover:opacity-100"
-        >
-          <RiMore2Line className="h-3.5 w-3.5" />
-        </button>
       </div>
     );
   };
@@ -1276,14 +1336,13 @@ export function FileManager({ fullPage = false, active = true }: FileManagerProp
         } ${compact ? 'lg:w-[360px] lg:shrink-0' : ''}`}
       >
         {/* 工具栏 */}
-        <div className="flex shrink-0 flex-wrap items-center gap-1 border-b border-default-200 px-2 py-1.5 sm:px-3">
-          <RiFolderLine
-            className={`mr-0.5 h-4 w-4 text-foreground/50 ${compact ? 'hidden' : 'hidden sm:block'}`}
-            aria-hidden
-          />
+        <div className="flex shrink-0 flex-wrap items-center gap-0.5 border-b border-default-200 px-1.5 py-1 sm:gap-1 sm:px-3 sm:py-1.5">
           <span
-            className={`mr-1 text-xs font-semibold text-foreground/70 ${compact ? 'hidden' : 'hidden sm:inline'}`}
+            className={`mr-1 hidden items-center gap-1.5 text-[13px] font-semibold text-foreground/85 ${
+              compact ? 'lg:hidden xl:flex' : 'md:flex'
+            }`}
           >
+            <RiFolderLine className="h-4 w-4 text-accent" aria-hidden />
             文件管理
           </span>
           <Button
@@ -1293,7 +1352,7 @@ export function FileManager({ fullPage = false, active = true }: FileManagerProp
             aria-label="上级目录"
             onPress={() => navigate(parent ?? '/')}
           >
-            <RiArrowUpLine className="h-3.5 w-3.5" />{' '}
+            <RiArrowUpLine className="h-4 w-4" aria-hidden />{' '}
             <span className={compact ? 'hidden' : 'hidden sm:inline'}>上级</span>
           </Button>
           <Button
@@ -1303,7 +1362,7 @@ export function FileManager({ fullPage = false, active = true }: FileManagerProp
             onPress={() => load(currentPath)}
             isDisabled={loading}
           >
-            <RiRefreshLine className="h-3.5 w-3.5" />{' '}
+            <RiRefreshLine className="h-4 w-4" aria-hidden />{' '}
             <span className={compact ? 'hidden' : 'hidden sm:inline'}>刷新</span>
           </Button>
           <Button
@@ -1312,7 +1371,7 @@ export function FileManager({ fullPage = false, active = true }: FileManagerProp
             aria-label="新建"
             onPress={() => setCreateMenuOpen(true)}
           >
-            <RiAddLine className="h-3.5 w-3.5" />{' '}
+            <RiAddLine className="h-4 w-4" aria-hidden />{' '}
             <span className={compact ? 'hidden' : 'hidden sm:inline'}>新建</span>
           </Button>
           <Button
@@ -1321,7 +1380,7 @@ export function FileManager({ fullPage = false, active = true }: FileManagerProp
             aria-label="上传文件"
             onPress={() => fileInputRef.current?.click()}
           >
-            <RiUpload2Line className="h-3.5 w-3.5" />{' '}
+            <RiUpload2Line className="h-4 w-4" aria-hidden />{' '}
             <span className={compact ? 'hidden' : 'hidden sm:inline'}>上传</span>
           </Button>
           <Button
@@ -1330,60 +1389,30 @@ export function FileManager({ fullPage = false, active = true }: FileManagerProp
             aria-label="扫描当前目录下所有文件夹大小"
             onPress={scanAll}
             isDisabled={scanJob !== null}
+            className="hidden md:inline-flex"
           >
-            <RiFileSearchLine className="h-3.5 w-3.5" />{' '}
+            <RiFileSearchLine className="h-4 w-4" aria-hidden />{' '}
             <span className={compact ? 'hidden' : 'hidden sm:inline'}>扫描大小</span>
           </Button>
-          {compact && (
-            <>
-              <Button
-                size="sm"
-                variant="ghost"
-                isIconOnly
-                aria-label="搜索当前目录"
-                className={compactSearchOpen ? 'text-accent' : ''}
-                onPress={() => setCompactSearchOpen((v) => !v)}
-              >
-                <RiSearchLine className="h-3.5 w-3.5" />
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                isIconOnly
-                aria-label={view === 'list' ? '切换网格视图' : '切换列表视图'}
-                onPress={() => setView(view === 'list' ? 'grid' : 'list')}
-              >
-                {view === 'list' ? (
-                  <RiGridLine className="h-3.5 w-3.5" />
-                ) : (
-                  <RiListUnordered className="h-3.5 w-3.5" />
-                )}
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                isIconOnly
-                aria-label={showHidden ? '隐藏隐藏文件' : '显示隐藏文件'}
-                className={showHidden ? 'text-accent' : ''}
-                onPress={() => setShowHidden((v) => !v)}
-              >
-                {showHidden ? (
-                  <RiEyeOffLine className="h-3.5 w-3.5" />
-                ) : (
-                  <RiEyeLine className="h-3.5 w-3.5" />
-                )}
-              </Button>
-            </>
-          )}
           {clipboard && (
-            <Button size="sm" variant="secondary" onPress={handlePaste}>
-              <RiClipboardLine className="h-3.5 w-3.5" />{' '}
-              <span className={compact ? 'hidden' : ''}>
+            <Button size="sm" variant="secondary" onPress={handlePaste} aria-label="粘贴">
+              <RiClipboardLine className="h-4 w-4" aria-hidden />{' '}
+              <span className={compact ? 'hidden' : 'hidden sm:inline'}>
                 粘贴
                 {clipboard.entries.length > 1 ? ` (${clipboard.entries.length})` : ''}
               </span>
             </Button>
           )}
+          <Button
+            size="sm"
+            variant="ghost"
+            isIconOnly
+            aria-label="更多文件操作"
+            className="md:hidden"
+            onPress={() => setMobileMoreOpen(true)}
+          >
+            <RiMore2Line className="h-4 w-4" aria-hidden />
+          </Button>
           <input
             ref={fileInputRef}
             type="file"
@@ -1395,12 +1424,16 @@ export function FileManager({ fullPage = false, active = true }: FileManagerProp
             }}
           />
 
-          <div className={`ml-auto items-center gap-1 ${compact ? 'hidden' : 'hidden md:flex'}`}>
-            <div className="relative w-52">
-              <RiSearchLine className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-foreground/40" />
+          <div className="ml-auto hidden flex-wrap items-center gap-1.5 md:flex">
+            <div className="relative w-40 lg:w-48">
+              <RiSearchLine
+                className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-foreground/50"
+                aria-hidden
+              />
               <input
                 className="dm-input dm-search-input w-full"
-                placeholder="搜索当前目录"
+                placeholder="搜索当前目录…"
+                aria-label="搜索当前目录"
                 value={query}
                 onChange={(e) => {
                   setQuery(e.target.value);
@@ -1408,22 +1441,24 @@ export function FileManager({ fullPage = false, active = true }: FileManagerProp
                 }}
               />
             </div>
-            <div className="flex overflow-hidden rounded-md border border-default-200">
+            <div className="dm-seg" role="group" aria-label="视图切换">
               <button
                 type="button"
+                className="dm-seg__btn"
                 aria-label="列表视图"
+                aria-pressed={view === 'list'}
                 onClick={() => setView('list')}
-                className={`p-1.5 ${view === 'list' ? 'bg-accent/15 text-accent' : 'text-foreground/50 hover:bg-default-100'}`}
               >
-                <RiListUnordered className="h-4 w-4" />
+                <RiListUnordered className="h-3.5 w-3.5" aria-hidden />
               </button>
               <button
                 type="button"
+                className="dm-seg__btn"
                 aria-label="网格视图"
+                aria-pressed={view === 'grid'}
                 onClick={() => setView('grid')}
-                className={`border-l border-default-200 p-1.5 ${view === 'grid' ? 'bg-accent/15 text-accent' : 'text-foreground/50 hover:bg-default-100'}`}
               >
-                <RiGridLine className="h-4 w-4" />
+                <RiGridLine className="h-3.5 w-3.5" aria-hidden />
               </button>
             </div>
             <Switch size="sm" isSelected={showHidden} onChange={setShowHidden}>
@@ -1431,53 +1466,23 @@ export function FileManager({ fullPage = false, active = true }: FileManagerProp
                 <Switch.Thumb />
               </Switch.Control>
               <Switch.Content>
-                <span className="text-xs">隐藏文件</span>
+                <span className="text-[11px] whitespace-nowrap">隐藏文件</span>
               </Switch.Content>
             </Switch>
           </div>
         </div>
 
-        {compact && compactSearchOpen && (
-          <div className="flex shrink-0 items-center gap-2 border-b border-default-200 px-2 py-1.5">
-            <div className="relative min-w-0 flex-1">
-              <RiSearchLine className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-foreground/40" />
-              <input
-                className="dm-input dm-search-input w-full min-w-0"
-                placeholder="搜索当前目录"
-                value={query}
-                onChange={(e) => {
-                  setQuery(e.target.value);
-                  setRenderLimit(500);
-                }}
-                autoFocus
-              />
-            </div>
-            <button
-              type="button"
-              aria-label="关闭搜索"
-              title="关闭搜索"
-              onClick={() => {
-                setCompactSearchOpen(false);
-                setQuery('');
-              }}
-              className="shrink-0 rounded-md p-1.5 text-foreground/50 transition-colors hover:bg-default-100 hover:text-foreground"
-            >
-              <RiCloseLine className="h-4 w-4" />
-            </button>
-          </div>
-        )}
-
         {/* 手机端第二行：搜索 / 视图 / 隐藏文件 */}
-        <div
-          className={`shrink-0 items-center gap-2 border-b border-default-200 px-2 py-1.5 md:hidden ${
-            compact ? 'hidden' : 'flex'
-          }`}
-        >
+        <div className="flex shrink-0 items-center gap-1.5 border-b border-default-200 px-1.5 py-1 md:hidden">
           <div className="relative min-w-0 flex-1">
-            <RiSearchLine className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-foreground/40" />
+            <RiSearchLine
+              className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-foreground/50"
+              aria-hidden
+            />
             <input
               className="dm-input dm-search-input w-full min-w-0"
-              placeholder="搜索当前目录"
+              placeholder="搜索当前目录…"
+              aria-label="搜索当前目录"
               value={query}
               onChange={(e) => {
                 setQuery(e.target.value);
@@ -1485,46 +1490,61 @@ export function FileManager({ fullPage = false, active = true }: FileManagerProp
               }}
             />
           </div>
-          <div className="flex shrink-0 overflow-hidden rounded-md border border-default-200">
+          <div className="dm-seg shrink-0" role="group" aria-label="视图切换">
             <button
               type="button"
+              className="dm-seg__btn"
               aria-label="列表视图"
+              aria-pressed={view === 'list'}
               onClick={() => setView('list')}
-              className={`p-1.5 ${view === 'list' ? 'bg-accent/15 text-accent' : 'text-foreground/50'}`}
             >
-              <RiListUnordered className="h-4 w-4" />
+              <RiListUnordered className="h-4 w-4" aria-hidden />
             </button>
             <button
               type="button"
+              className="dm-seg__btn"
               aria-label="网格视图"
+              aria-pressed={view === 'grid'}
               onClick={() => setView('grid')}
-              className={`border-l border-default-200 p-1.5 ${view === 'grid' ? 'bg-accent/15 text-accent' : 'text-foreground/50'}`}
             >
-              <RiGridLine className="h-4 w-4" />
+              <RiGridLine className="h-4 w-4" aria-hidden />
             </button>
           </div>
-          <Switch size="sm" isSelected={showHidden} onChange={setShowHidden}>
-            <Switch.Control>
-              <Switch.Thumb />
-            </Switch.Control>
-            <Switch.Content>
-              <span className="text-[10px] text-foreground/50">隐藏</span>
-            </Switch.Content>
-          </Switch>
+          <button
+            type="button"
+            aria-label={showHidden ? '隐藏隐藏文件' : '显示隐藏文件'}
+            aria-pressed={showHidden}
+            onClick={() => setShowHidden((v) => !v)}
+            className={`dm-fm-iconbtn inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border transition-colors ${
+              showHidden
+                ? 'border-accent/45 bg-accent/10 text-accent'
+                : 'border-default-200 text-foreground/65'
+            }`}
+          >
+            {showHidden ? (
+              <RiEyeOffLine className="h-4 w-4" aria-hidden />
+            ) : (
+              <RiEyeLine className="h-4 w-4" aria-hidden />
+            )}
+          </button>
         </div>
 
         {scanStatus?.state === 'running' && scanJob && (
-          <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-accent/20 bg-accent/10 px-3 py-1.5 text-xs text-accent">
-            <RiLoader4Line className="h-3.5 w-3.5 shrink-0 animate-spin" />
+          <div
+            className="flex shrink-0 flex-wrap items-center gap-2 border-b border-accent/20 bg-accent/10 px-3 py-2 text-[11.5px] text-accent"
+            role="status"
+            aria-live="polite"
+          >
+            <RiLoader4Line className="h-4 w-4 shrink-0 animate-spin" aria-hidden />
             <span className="min-w-0 flex-1 truncate">
               扫描 {scanStatus.scanned ?? 0}/{scanStatus.total ?? 0} 个文件夹 ·{' '}
               {formatSize(scanStatus.bytes ?? 0)} · {(scanStatus.files ?? 0).toLocaleString()}{' '}
               个文件
               {scanStatus.current ? ` · ${scanStatus.current.split('/').pop()}` : ''}
             </span>
-            <div className="hidden h-1 w-24 overflow-hidden rounded bg-accent/20 sm:block">
+            <div className="hidden h-1.5 w-24 overflow-hidden rounded-full bg-accent/20 sm:block">
               <div
-                className="h-full bg-accent transition-all"
+                className="h-full rounded-full bg-accent transition-[width] duration-300 ease-out"
                 style={{
                   width: `${
                     scanStatus.total
@@ -1545,28 +1565,32 @@ export function FileManager({ fullPage = false, active = true }: FileManagerProp
 
         {uploadBanner}
 
-        {/* 多选操作栏 */}
+        {/* 多选操作栏：手机单行横向滑动，不换行挤压列表 */}
         {selected.size > 0 && (
-          <div className="flex shrink-0 flex-wrap items-center gap-1 border-b border-accent/20 bg-accent/10 px-2 py-1.5 text-xs sm:px-3">
-            <span className="mr-1 font-medium text-accent">已选 {selected.size} 项</span>
+          <div
+            className="flex shrink-0 items-center gap-1 overflow-x-auto whitespace-nowrap border-b border-accent/20 bg-accent/10 px-2 py-1.5 text-xs sm:px-3"
+            role="toolbar"
+            aria-label="多选操作"
+          >
+            <span className="mr-1 shrink-0 font-semibold text-accent">已选 {selected.size} 项</span>
             <Button size="sm" variant="ghost" onPress={toggleSelectAll}>
               {filtered.every((e) => selected.has(e.path)) ? '取消全选' : '全选'}
             </Button>
             <Button size="sm" variant="ghost" onPress={() => copySelection('copy')}>
-              <RiFileCopyLine className="h-3.5 w-3.5" /> 复制
+              <RiFileCopyLine className="h-4 w-4" aria-hidden /> 复制
             </Button>
             <Button size="sm" variant="ghost" onPress={() => copySelection('cut')}>
-              <RiScissorsCutLine className="h-3.5 w-3.5" /> 剪切
+              <RiScissorsCutLine className="h-4 w-4" aria-hidden /> 剪切
             </Button>
             <Button size="sm" variant="ghost" onPress={downloadSelected}>
-              <RiDownloadLine className="h-3.5 w-3.5" /> 下载
+              <RiDownloadLine className="h-4 w-4" aria-hidden /> 下载
             </Button>
             <Button
               size="sm"
               variant="ghost"
               onPress={() => openCompressFor(selectedEntries.map((e) => e.path))}
             >
-              <RiFileZipLine className="h-3.5 w-3.5" /> 压缩
+              <RiFileZipLine className="h-4 w-4" aria-hidden /> 压缩
             </Button>
             <Button
               size="sm"
@@ -1574,7 +1598,7 @@ export function FileManager({ fullPage = false, active = true }: FileManagerProp
               className="text-danger"
               onPress={() => openDeleteFor(selectedEntries)}
             >
-              <RiDeleteBinLine className="h-3.5 w-3.5" /> 删除
+              <RiDeleteBinLine className="h-4 w-4" aria-hidden /> 删除
             </Button>
             <Button
               size="sm"
@@ -1583,7 +1607,7 @@ export function FileManager({ fullPage = false, active = true }: FileManagerProp
               aria-label="取消选择"
               onPress={() => setSelected(new Set())}
             >
-              <RiCloseLine className="h-3.5 w-3.5" />
+              <RiCloseLine className="h-4 w-4" aria-hidden />
             </Button>
           </div>
         )}
@@ -1599,9 +1623,9 @@ export function FileManager({ fullPage = false, active = true }: FileManagerProp
               type="button"
               aria-label="取消剪贴板"
               onClick={() => setClipboard(null)}
-              className="p-0.5 hover:opacity-70"
+              className="shrink-0 rounded-lg p-1.5 hover:bg-accent/10"
             >
-              <RiCloseLine className="h-4 w-4" />
+              <RiCloseLine className="h-4 w-4" aria-hidden />
             </button>
           </div>
         )}
@@ -1614,17 +1638,25 @@ export function FileManager({ fullPage = false, active = true }: FileManagerProp
         />
 
         {error && (
-          <div className="flex shrink-0 items-center justify-between border-b border-danger/20 bg-danger/10 px-3 py-1.5 text-xs text-danger">
-            <span className="min-w-0 flex-1">{error}</span>
-            <button type="button" aria-label="关闭错误" onClick={() => setError(null)}>
-              <RiCloseLine className="h-4 w-4" />
+          <div
+            className="flex shrink-0 items-center justify-between gap-2 border-b border-danger/20 bg-danger/10 px-3 py-2 text-xs text-danger"
+            role="alert"
+          >
+            <span className="min-w-0 flex-1 break-words">{error}</span>
+            <button
+              type="button"
+              aria-label="关闭错误"
+              onClick={() => setError(null)}
+              className="shrink-0 rounded-lg p-1.5 hover:bg-danger/10"
+            >
+              <RiCloseLine className="h-4 w-4" aria-hidden />
             </button>
           </div>
         )}
 
         {/* 文件区域 */}
         <div
-          className={`relative flex-1 min-h-0 overflow-auto ${
+          className={`relative min-h-0 flex-1 overflow-auto overscroll-contain ${
             compact && mobileView === 'list' ? 'pb-14 lg:pb-0' : ''
           } ${dragOver ? 'ring-2 ring-inset ring-accent/40' : ''}`}
           onDragOver={(e) => {
@@ -1643,70 +1675,74 @@ export function FileManager({ fullPage = false, active = true }: FileManagerProp
           )}
 
           {loading && entries.length === 0 ? (
-            <div className="flex h-full items-center justify-center text-sm text-foreground/50">
-              加载中...
+            <div className="dm-empty h-full" role="status">
+              <RiLoader4Line className="h-6 w-6 animate-spin text-accent" aria-hidden />
+              正在读取目录…
             </div>
           ) : filtered.length === 0 ? (
-            <div className="flex h-full flex-col items-center justify-center gap-2 text-sm text-foreground/40">
-              <RiFolderLine className="h-10 w-10" />
-              <p>{query ? '没有匹配的文件' : '空目录'}</p>
+            <div className="dm-empty h-full">
+              <RiFolderLine className="h-11 w-11 opacity-50" aria-hidden />
+              <p className="text-[13px]">{query ? '没有匹配的文件' : '空目录'}</p>
               {!query && (
                 <Button size="sm" variant="secondary" onPress={() => fileInputRef.current?.click()}>
-                  <RiUpload2Line className="h-3.5 w-3.5" /> 上传文件
+                  <RiUpload2Line className="h-4 w-4" aria-hidden /> 上传文件
                 </Button>
               )}
             </div>
           ) : view === 'grid' ? (
             <div
-              className={`grid gap-2 p-2 ${
-                compact ? 'grid-cols-3' : 'grid-cols-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8'
+              className={`grid gap-2.5 p-2.5 ${
+                compact
+                  ? 'grid-cols-2'
+                  : 'grid-cols-2 min-[360px]:grid-cols-3 min-[560px]:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6'
               }`}
             >
               {rendered.map(gridItem)}
             </div>
           ) : (
-            <table className="w-full text-xs">
+            <table className="w-full text-xs" aria-label="文件列表">
               <thead className="sticky top-0 z-10 dm-table-head">
-                <tr className="border-b border-default-200 text-foreground/50">
-                  <th className="w-8 px-2 py-2">
+                <tr className="border-b border-default-200 font-mono text-[11px] text-foreground/65">
+                  <th className="w-10 px-2 py-2.5">
                     <input
                       type="checkbox"
                       aria-label="全选"
+                      className="h-4 w-4 accent-[var(--accent)]"
                       checked={filtered.length > 0 && filtered.every((e) => selected.has(e.path))}
                       onChange={toggleSelectAll}
                     />
                   </th>
                   <th
-                    className="cursor-pointer px-3 py-2 text-left"
+                    className="cursor-pointer px-3 py-2.5 text-left font-medium select-none hover:text-foreground"
                     onClick={() => toggleSort('name')}
                   >
                     名称 {sortKey === 'name' ? (sortDir === 'asc' ? '↑' : '↓') : ''}
                   </th>
                   <th
-                    className={`${compact ? 'hidden' : 'hidden sm:table-cell'} w-20 cursor-pointer px-2 py-2 text-right`}
+                    className={`${compact ? 'hidden' : 'hidden sm:table-cell'} w-20 cursor-pointer px-2 py-2.5 text-right font-medium select-none hover:text-foreground`}
                     onClick={() => toggleSort('size')}
                   >
                     大小
                   </th>
                   <th
-                    className={`${compact ? 'hidden' : 'hidden md:table-cell'} w-24 cursor-pointer px-2 py-2 text-left`}
+                    className={`${compact ? 'hidden' : 'hidden md:table-cell'} w-24 cursor-pointer px-2 py-2.5 text-left font-medium select-none hover:text-foreground`}
                     onClick={() => toggleSort('mode')}
                   >
                     权限
                   </th>
                   <th
-                    className={`${compact ? 'hidden' : 'hidden lg:table-cell'} w-16 px-2 py-2 text-left`}
+                    className={`${compact ? 'hidden' : 'hidden lg:table-cell'} w-16 px-2 py-2.5 text-left font-medium`}
                   >
                     属主
                   </th>
                   <th
-                    className={`${compact ? 'hidden' : 'hidden sm:table-cell'} w-32 cursor-pointer px-2 py-2 text-right`}
+                    className={`${compact ? 'hidden' : 'hidden sm:table-cell'} w-36 cursor-pointer px-2 py-2.5 text-right font-medium select-none hover:text-foreground`}
                     onClick={() => toggleSort('modified')}
                   >
                     修改时间
                   </th>
                   <th
-                    className={`sticky right-0 dm-table-head px-2 py-2 text-right ${compact ? 'w-16' : 'w-24'}`}
+                    className={`sticky right-0 dm-table-head px-2 py-2.5 text-right font-medium ${compact ? 'w-16' : 'w-24'}`}
                   >
                     操作
                   </th>
@@ -1728,15 +1764,16 @@ export function FileManager({ fullPage = false, active = true }: FileManagerProp
                     onClick={(e) => press.onClick(entry, e)}
                     onDoubleClick={() => press.onDoubleClick(entry)}
                   >
-                    <td className="px-2 py-1.5">
+                    <td className="px-2 py-2">
                       <input
                         type="checkbox"
+                        className="h-4 w-4 accent-[var(--accent)]"
                         checked={selected.has(entry.path)}
                         onChange={() => toggleCheck(entry.path)}
                         aria-label={`选择 ${entry.name}`}
                       />
                     </td>
-                    <td className="px-3 py-1.5 font-mono">
+                    <td className="px-3 py-2">
                       <button
                         type="button"
                         onClick={(e) => {
@@ -1744,11 +1781,11 @@ export function FileManager({ fullPage = false, active = true }: FileManagerProp
                           openEntry(entry);
                         }}
                         title={entry.is_dir ? `打开 ${entry.name}` : `预览 ${entry.name}`}
-                        className={`flex min-w-0 max-w-[55vw] items-center gap-1.5 text-left transition-colors hover:text-accent ${
+                        className={`flex min-w-0 max-w-[55vw] items-center gap-2 text-left text-[12.5px] font-medium transition-colors hover:text-accent sm:text-[13px] ${
                           compact ? 'sm:max-w-[220px]' : 'sm:max-w-[520px]'
                         }`}
                       >
-                        <FileTypeIcon entry={entry} />
+                        <FileTypeIcon entry={entry} className="h-[18px] w-[18px] shrink-0" />
                         <span className="truncate">{entry.name}</span>
                         {openPaths.has(entry.path) && (
                           <span
@@ -1763,9 +1800,7 @@ export function FileManager({ fullPage = false, active = true }: FileManagerProp
                           />
                         )}
                       </button>
-                      <div
-                        className={`pl-5 text-[10px] text-foreground/40 ${compact ? '' : 'sm:hidden'}`}
-                      >
+                      <div className={`pl-6 text-[11px] text-muted ${compact ? '' : 'sm:hidden'}`}>
                         {entry.is_dir
                           ? (dirSizeText(entry) ??
                             (scanStatus?.current === entry.path ? '扫描中…' : '文件夹'))
@@ -1774,7 +1809,7 @@ export function FileManager({ fullPage = false, active = true }: FileManagerProp
                       </div>
                     </td>
                     <td
-                      className={`${compact ? 'hidden' : 'hidden sm:table-cell'} px-2 py-1.5 text-right text-foreground/70`}
+                      className={`${compact ? 'hidden' : 'hidden sm:table-cell'} px-2 py-2 text-right font-mono text-[11.5px] text-foreground/80`}
                       title={
                         entry.is_dir && dirSizes[entry.path]
                           ? `${dirSizes[entry.path].files} 个文件 · ${dirSizes[entry.path].dirs} 个目录`
@@ -1787,25 +1822,29 @@ export function FileManager({ fullPage = false, active = true }: FileManagerProp
                         : formatSize(entry.size)}
                     </td>
                     <td
-                      className={`${compact ? 'hidden' : 'hidden md:table-cell'} px-2 py-1.5 font-mono text-foreground/60`}
+                      className={`${compact ? 'hidden' : 'hidden md:table-cell'} px-2 py-2 font-mono text-[11px] text-foreground/70`}
                     >
                       {entry.mode}
                     </td>
                     <td
-                      className={`${compact ? 'hidden' : 'hidden lg:table-cell'} px-2 py-1.5 text-foreground/60`}
+                      className={`${compact ? 'hidden' : 'hidden lg:table-cell'} px-2 py-2 text-foreground/70`}
                     >
                       {entry.owner}
                     </td>
                     <td
-                      className={`${compact ? 'hidden' : 'hidden sm:table-cell'} px-2 py-1.5 text-right text-foreground/60`}
+                      className={`${compact ? 'hidden' : 'hidden sm:table-cell'} px-2 py-2 text-right font-mono text-[11px] text-foreground/70`}
                     >
                       {formatTime(entry.modified)}
                     </td>
                     <td className="sticky right-0 bg-content1 px-1 py-1">
                       <div className="flex items-center justify-end gap-0.5">
                         {!compact && !entry.is_dir && isPreviewable(entry.name) && (
-                          <IconBtn label="预览" onClick={() => openPreview(entry)}>
-                            <RiEyeLine className="h-4 w-4" />
+                          <IconBtn
+                            label="预览"
+                            className="hidden sm:inline-flex"
+                            onClick={() => openPreview(entry)}
+                          >
+                            <RiEyeLine className="h-4 w-4" aria-hidden />
                           </IconBtn>
                         )}
                         {!entry.is_dir && (
@@ -1813,11 +1852,11 @@ export function FileManager({ fullPage = false, active = true }: FileManagerProp
                             label="下载"
                             onClick={() => triggerDownload(entry.path, entry.name)}
                           >
-                            <RiDownloadLine className="h-4 w-4" />
+                            <RiDownloadLine className="h-4 w-4" aria-hidden />
                           </IconBtn>
                         )}
                         <IconBtn label="更多操作" onClick={() => setSheetEntry(entry)}>
-                          <RiMore2Line className="h-4 w-4" />
+                          <RiMore2Line className="h-4 w-4" aria-hidden />
                         </IconBtn>
                       </div>
                     </td>
@@ -1829,7 +1868,7 @@ export function FileManager({ fullPage = false, active = true }: FileManagerProp
         </div>
 
         {/* 底部状态 */}
-        <div className="flex shrink-0 items-center justify-between gap-2 border-t border-default-200 px-3 py-1 text-[10px] text-foreground/40">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-t border-default-200 px-3 py-1.5 font-mono text-[10.5px] text-muted">
           <span>
             {rendered.length < filtered.length
               ? `显示 ${rendered.length} / ${filtered.length} 项`
@@ -1839,32 +1878,44 @@ export function FileManager({ fullPage = false, active = true }: FileManagerProp
           {rendered.length < filtered.length ? (
             <button
               type="button"
-              className="flex items-center gap-1 hover:text-foreground"
+              className="flex min-h-7 items-center gap-1 rounded-md px-1.5 hover:bg-default-100 hover:text-foreground"
               onClick={() => setRenderLimit((n) => n + 500)}
             >
-              <RiArrowDownSLine className="h-3 w-3" /> 加载更多
+              <RiArrowDownSLine className="h-3.5 w-3.5" aria-hidden /> 加载更多
             </button>
           ) : (
             <button
               type="button"
-              className="flex items-center gap-1 hover:text-foreground"
+              className="flex min-h-7 items-center gap-1 rounded-md px-1.5 hover:bg-default-100 hover:text-foreground"
               onClick={() => void load(currentPath, { silent: true })}
             >
-              <RiRefreshLine className="h-3 w-3" /> 刷新
+              <RiRefreshLine className="h-3.5 w-3.5" aria-hidden /> 刷新
             </button>
           )}
         </div>
 
         {/* 弹窗 */}
         {createMenuOpen && (
-          <div
-            className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 sm:items-center"
-            onClick={() => setCreateMenuOpen(false)}
-          >
-            <div className="w-full sm:max-w-sm" onClick={(e) => e.stopPropagation()}>
-              <Card className="rounded-b-none border border-default-200 p-2 sm:rounded-xl">
-                <div className="border-b border-default-200 px-2 pb-2 text-sm font-medium">
-                  新建
+          <div className="dm-modal-backdrop" onClick={() => setCreateMenuOpen(false)}>
+            <div
+              className="dm-modal"
+              role="dialog"
+              aria-modal="true"
+              aria-label="新建"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="dm-modal__grip" aria-hidden="true" />
+              <div className="p-4">
+                <div className="flex items-center justify-between border-b border-default-200 pb-2.5">
+                  <h3 className="text-[15px] font-semibold">新建</h3>
+                  <button
+                    type="button"
+                    aria-label="关闭"
+                    onClick={() => setCreateMenuOpen(false)}
+                    className="dm-fm-iconbtn inline-flex h-9 w-9 items-center justify-center rounded-lg text-foreground/60 hover:bg-default-100 hover:text-foreground"
+                  >
+                    <RiCloseLine className="h-4 w-4" aria-hidden />
+                  </button>
                 </div>
                 <div className="grid gap-1 pt-2">
                   <SheetBtn
@@ -1894,7 +1945,81 @@ export function FileManager({ fullPage = false, active = true }: FileManagerProp
                     }}
                   />
                 </div>
-              </Card>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {mobileMoreOpen && (
+          <div className="dm-modal-backdrop" onClick={() => setMobileMoreOpen(false)}>
+            <div
+              className="dm-modal"
+              role="dialog"
+              aria-modal="true"
+              aria-label="更多文件操作"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="dm-modal__grip" aria-hidden="true" />
+              <div className="p-4">
+                <div className="flex items-center justify-between border-b border-default-200 pb-2.5">
+                  <h3 className="text-[15px] font-semibold">更多操作</h3>
+                  <button
+                    type="button"
+                    aria-label="关闭"
+                    onClick={() => setMobileMoreOpen(false)}
+                    className="dm-fm-iconbtn inline-flex h-9 w-9 items-center justify-center rounded-lg text-foreground/60 hover:bg-default-100 hover:text-foreground"
+                  >
+                    <RiCloseLine className="h-4 w-4" aria-hidden />
+                  </button>
+                </div>
+                <div className="grid gap-1 pt-2">
+                  <SheetBtn
+                    icon={<RiFileSearchLine className="h-4 w-4" />}
+                    label={scanJob ? '正在扫描文件夹大小…' : '扫描文件夹大小'}
+                    disabled={scanJob !== null}
+                    onClick={() => {
+                      setMobileMoreOpen(false);
+                      scanAll();
+                    }}
+                  />
+                  <SheetBtn
+                    icon={
+                      view === 'list' ? (
+                        <RiGridLine className="h-4 w-4" />
+                      ) : (
+                        <RiListUnordered className="h-4 w-4" />
+                      )
+                    }
+                    label={view === 'list' ? '切换为网格视图' : '切换为列表视图'}
+                    onClick={() => {
+                      setMobileMoreOpen(false);
+                      setView(view === 'list' ? 'grid' : 'list');
+                    }}
+                  />
+                  <SheetBtn
+                    icon={
+                      showHidden ? (
+                        <RiEyeOffLine className="h-4 w-4" />
+                      ) : (
+                        <RiEyeLine className="h-4 w-4" />
+                      )
+                    }
+                    label={showHidden ? '隐藏隐藏文件' : '显示隐藏文件'}
+                    onClick={() => {
+                      setMobileMoreOpen(false);
+                      setShowHidden((v) => !v);
+                    }}
+                  />
+                  <SheetBtn
+                    icon={<RiRefreshLine className="h-4 w-4" />}
+                    label="刷新当前目录"
+                    onClick={() => {
+                      setMobileMoreOpen(false);
+                      void load(currentPath, { silent: true });
+                    }}
+                  />
+                </div>
+              </div>
             </div>
           </div>
         )}
@@ -1907,7 +2032,9 @@ export function FileManager({ fullPage = false, active = true }: FileManagerProp
         >
           <input
             className="dm-input"
-            placeholder="文件夹名称"
+            aria-label="文件夹名称"
+            autoComplete="off"
+            placeholder="文件夹名称，例如 backup"
             value={mkdirName}
             onChange={(e) => setMkdirName(e.target.value)}
             onKeyDown={(e) => {
@@ -1925,7 +2052,9 @@ export function FileManager({ fullPage = false, active = true }: FileManagerProp
         >
           <input
             className="dm-input"
-            placeholder="文件名（如 notes.txt）"
+            aria-label="文件名"
+            autoComplete="off"
+            placeholder="文件名，例如 notes.txt"
             value={newFileName}
             onChange={(e) => setNewFileName(e.target.value)}
             onKeyDown={(e) => {
@@ -1943,6 +2072,9 @@ export function FileManager({ fullPage = false, active = true }: FileManagerProp
         >
           <input
             className="dm-input font-mono"
+            aria-label="新文件名"
+            autoComplete="off"
+            spellCheck={false}
             value={renameName}
             onChange={(e) => setRenameName(e.target.value)}
             onKeyDown={(e) => {
@@ -2010,6 +2142,8 @@ export function FileManager({ fullPage = false, active = true }: FileManagerProp
           </div>
           <input
             className="dm-input font-mono"
+            aria-label="压缩输出路径"
+            autoComplete="off"
             placeholder="输出路径"
             value={compressOutput}
             onChange={(e) => setCompressOutput(e.target.value)}
@@ -2035,6 +2169,8 @@ export function FileManager({ fullPage = false, active = true }: FileManagerProp
           </p>
           <input
             className="dm-input mb-2 font-mono"
+            aria-label="解压目标目录"
+            autoComplete="off"
             placeholder="解压目标目录"
             value={extractDest}
             onChange={(e) => setExtractDest(e.target.value)}
@@ -2058,19 +2194,19 @@ export function FileManager({ fullPage = false, active = true }: FileManagerProp
 
       {tabs.length > 0 && (
         <div
-          className={`dm-pane-in min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-default-200 bg-content1 ${
+          className={`dm-pane-in min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-2xl border border-default-200 bg-content1 shadow-sm ${
             mobileView === 'pane' ? 'flex' : 'hidden'
           } lg:flex`}
         >
-          <div className="flex h-9 shrink-0 items-stretch gap-1 border-b border-default-200 bg-content2/50 px-1.5">
+          <div className="flex min-h-11 shrink-0 items-stretch gap-1 border-b border-default-200 bg-content2/50 px-1.5">
             <button
               type="button"
               aria-label="返回文件列表"
               title="返回文件列表"
               onClick={() => setMobileView('list')}
-              className="flex shrink-0 items-center px-1 text-foreground/50 transition-colors hover:text-foreground lg:hidden"
+              className="dm-fm-iconbtn my-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-foreground/65 transition-colors hover:bg-default-100 hover:text-foreground lg:hidden"
             >
-              <RiArrowLeftLine className="h-4 w-4" />
+              <RiArrowLeftLine className="h-4 w-4" aria-hidden />
             </button>
             <div
               ref={tabsBarRef}
@@ -2083,10 +2219,10 @@ export function FileManager({ fullPage = false, active = true }: FileManagerProp
                 return (
                   <div
                     key={tab.path}
-                    className={`group flex h-8 max-w-[220px] shrink-0 items-center gap-1 rounded-t-md border-b-2 px-2 text-xs transition-colors ${
+                    className={`group my-1 flex h-9 max-w-[220px] shrink-0 items-center gap-1 rounded-lg border px-2 text-xs transition-colors ${
                       isActive
-                        ? 'border-accent bg-content1 text-foreground'
-                        : 'border-transparent text-foreground/55 hover:bg-default-100'
+                        ? 'border-accent/35 bg-accent/10 text-foreground'
+                        : 'border-transparent text-foreground/65 hover:bg-default-100 hover:text-foreground'
                     }`}
                   >
                     <button
@@ -2112,9 +2248,9 @@ export function FileManager({ fullPage = false, active = true }: FileManagerProp
                       aria-label={`关闭 ${tab.entry.name}`}
                       title="关闭"
                       onClick={() => closeTab(tab.path)}
-                      className="shrink-0 rounded p-0.5 text-foreground/35 transition-colors hover:bg-default-200 hover:text-foreground"
+                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-foreground/55 transition-colors hover:bg-default-200 hover:text-foreground"
                     >
-                      <RiCloseLine className="h-3 w-3" />
+                      <RiCloseLine className="h-3.5 w-3.5" aria-hidden />
                     </button>
                   </div>
                 );
@@ -2125,9 +2261,9 @@ export function FileManager({ fullPage = false, active = true }: FileManagerProp
               aria-label="关闭全部标签页"
               title="关闭全部"
               onClick={closeAllTabs}
-              className="flex shrink-0 items-center gap-1 px-1.5 text-[10px] text-foreground/40 transition-colors hover:text-foreground"
+              className="dm-fm-iconbtn my-1 hidden shrink-0 items-center gap-1 rounded-lg px-2 text-[11px] text-foreground/60 transition-colors hover:bg-default-100 hover:text-foreground sm:flex"
             >
-              <RiCloseLine className="h-4 w-4" />
+              <RiCloseLine className="h-4 w-4" aria-hidden />
               <span className="hidden sm:inline">全部关闭</span>
             </button>
           </div>
@@ -2171,9 +2307,10 @@ export function FileManager({ fullPage = false, active = true }: FileManagerProp
         <button
           type="button"
           onClick={() => setMobileView('pane')}
-          className="fixed bottom-4 right-4 z-30 flex items-center gap-1.5 rounded-full bg-accent px-3.5 py-2 text-xs font-medium text-white shadow-lg lg:hidden"
+          className="fixed right-3 z-30 flex items-center gap-1.5 rounded-full bg-accent px-4 py-2.5 text-xs font-semibold text-accent-foreground shadow-lg transition-transform active:scale-95 lg:hidden"
+          style={{ bottom: 'calc(var(--dm-tabbar-h) + var(--dm-safe-bottom) + 12px)' }}
         >
-          <RiLayoutRightLine className="h-4 w-4" />
+          <RiLayoutRightLine className="h-4 w-4" aria-hidden />
           已打开 {tabs.length} 个文件
         </button>
       )}
